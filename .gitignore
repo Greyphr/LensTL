@@ -1,0 +1,11 @@
+/build/
+/out/
+config.ini
+helper/.venv/
+helper/model/
+helper/tokenizer/
+__pycache__/
+*.pyc
+.vs/
+*.user
+*.suo

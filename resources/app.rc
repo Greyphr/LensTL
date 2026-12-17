@@ -1,0 +1,2 @@
+// Embeds the application icon into LensTL.exe
+IDI_APPICON ICON "lensTL.ico"
