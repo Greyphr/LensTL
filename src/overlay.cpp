@@ -17,13 +17,15 @@ Overlay::~Overlay() {
     if (hwnd_) DestroyWindow(hwnd_);
 }
 
-bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg) {
+bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg, HICON icon) {
     cfg_ = cfg;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = &Overlay::WndProc;
     wc.hInstance = inst;
+    wc.hIcon = icon;
+    wc.hIconSm = icon;
     wc.lpszClassName = kClassName;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     if (!RegisterClassExW(&wc)) return false;
@@ -34,6 +36,11 @@ bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg) {
         mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top,
         nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
+
+    if (icon) {
+        SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+        SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+    }
 
     SetLayeredWindowAttributes(hwnd_, kKeyColor, 0, LWA_COLORKEY);
     excluded_ = SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE) != FALSE;

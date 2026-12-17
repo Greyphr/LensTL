@@ -16,7 +16,7 @@ public:
     Overlay(const Overlay&) = delete;
     Overlay& operator=(const Overlay&) = delete;
 
-    bool Create(HINSTANCE inst, const RECT& monitorRect, const Config& cfg);
+    bool Create(HINSTANCE inst, const RECT& monitorRect, const Config& cfg, HICON icon = nullptr);
 
     // Thread-safe. `origin` = where the capture region starts inside the monitor.
     void SetBlocks(std::vector<TextBlock> blocks, POINT origin);

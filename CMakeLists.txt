@@ -17,6 +17,7 @@ add_executable(LensTL WIN32
     src/translator.cpp
     src/overlay.cpp
     src/pipeline.cpp
+    resources/app.rc
 )
 
 target_compile_definitions(LensTL PRIVATE UNICODE _UNICODE NOMINMAX)

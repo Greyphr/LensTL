@@ -14,6 +14,8 @@
 #include "pipeline.h"
 #include "translator.h"
 
+#define IDI_APPICON 101
+
 namespace {
 
 constexpr int kHotkeyToggle = 1;
@@ -87,8 +89,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     Translator translator(cfg.Endpoint(), useDeepL ? cfg.deeplKey : std::wstring(),
                           cfg.deeplSource, cfg.deeplTarget);
 
+    HICON appIcon = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED));
+
     Overlay overlay;
-    if (!overlay.Create(inst, monitor, cfg)) {
+    if (!overlay.Create(inst, monitor, cfg, appIcon)) {
         Fail(L"Could not create the overlay window.");
         return 1;
     }
