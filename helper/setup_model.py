@@ -15,7 +15,8 @@ from ctranslate2.converters import TransformersConverter
 _orig_torch_load = torch.load
 
 def _trusted_torch_load(*args, **kwargs):
-    kwargs.setdefault("weights_only", False)
+    # Force False: newer transformers/torch pass weights_only=True explicitly.
+    kwargs["weights_only"] = False
     return _orig_torch_load(*args, **kwargs)
 
 torch.load = _trusted_torch_load
