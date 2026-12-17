@@ -5,8 +5,20 @@ Needs internet once; after that the helper runs fully offline.
 """
 import os
 
+import torch
 import transformers
 from ctranslate2.converters import TransformersConverter
+
+# Helsinki-NLP/opus-mt-zh-en ships pytorch_model.bin in an old pickle format.
+# PyTorch >=2.6 defaults torch.load(weights_only=True), which rejects it.
+# This is a trusted Hugging Face model downloaded for local conversion only.
+_orig_torch_load = torch.load
+
+def _trusted_torch_load(*args, **kwargs):
+    kwargs.setdefault("weights_only", False)
+    return _orig_torch_load(*args, **kwargs)
+
+torch.load = _trusted_torch_load
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_NAME = os.environ.get("LENSTL_HF_MODEL", "Helsinki-NLP/opus-mt-zh-en")
