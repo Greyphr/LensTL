@@ -166,9 +166,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
     if (!overlay.ExcludedFromCapture()) {
-        Fail(L"This version of Windows cannot hide the overlay from screen capture "
-             L"(needs Windows 10 version 2004 / build 19041 or newer).\n\n"
-             L"Without it the app would read its own English text back. Exiting.");
+        Fail(L"LensTL could not isolate the overlay from screen capture on this Windows version, "
+             L"so it would read its own English text back. Exiting.");
         return 1;
     }
 

@@ -26,7 +26,7 @@ add_executable(LensTL WIN32
 
 target_compile_definitions(LensTL PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(LensTL PRIVATE /W3 /utf-8 /permissive- /EHsc)
-target_link_libraries(LensTL PRIVATE windowsapp user32 gdi32 shell32)
+target_link_libraries(LensTL PRIVATE windowsapp user32 gdi32 shell32 dwmapi)
 
 # Small Launcher window + tray icon that starts/stops the helper and LensTL
 add_executable(LensTL_Launcher WIN32

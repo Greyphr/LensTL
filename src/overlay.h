@@ -19,6 +19,12 @@ public:
     void SetStatus(const std::wstring& status);
     void SetBounds(const RECT& screenRect);
 
+    // Thread-safe. True when the overlay is kept out of captures by briefly hiding it during each
+    // screen grab (older Windows without WDA_EXCLUDEFROMCAPTURE). Call SetCaptureVisibility(false)
+    // before grabbing the screen and SetCaptureVisibility(true) right after.
+    bool LegacyHideCapture() const { return legacyHide_; }
+    void SetCaptureVisibility(bool visible);
+
     bool ExcludedFromCapture() const { return excluded_; }
 
 private:
@@ -34,4 +40,5 @@ private:
     RECT pendingBounds_{};
     bool hasPendingBounds_ = false;
     bool excluded_ = false;
+    bool legacyHide_ = false;
 };

@@ -1,5 +1,7 @@
 #include "pipeline.h"
 
+#include <dwmapi.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -170,9 +172,15 @@ void Pipeline::Run() {
         return;
     }
     if (targetHwnd_ && IsWindow(targetHwnd_)) overlay_.SetBounds(targetBase_);
+    // On Windows 10 builds before 2004 there is no WDA_EXCLUDEFROMCAPTURE: the overlay is hidden for
+    // the duration of each screen grab instead (DwmFlush so the hidden frame is composed first).
+    // Use a slightly slower poll there so the brief hide doesn't blink too often.
+    const bool legacyCapture = overlay_.LegacyHideCapture();
+    const int scanMs = legacyCapture ? std::max(cfg_.scanIntervalMs, 250) : cfg_.scanIntervalMs;
     DebugLog(L"--- Run start target=" + std::to_wstring(reinterpret_cast<unsigned long long>(targetHwnd_)) +
              L" area=" + RectText(area_) + L" autoFont=" + (cfg_.autoFontSize ? L"1" : L"0") +
-             L" fontPx=" + std::to_wstring(cfg_.fontPx) + L" opacity=" + std::to_wstring(cfg_.bgOpacityPct),
+             L" fontPx=" + std::to_wstring(cfg_.fontPx) + L" opacity=" + std::to_wstring(cfg_.bgOpacityPct) +
+             L" legacyCapture=" + std::to_wstring(legacyCapture ? 1 : 0) + L" scanMs=" + std::to_wstring(scanMs),
              true);
 
     Frame frame;
@@ -191,7 +199,7 @@ void Pipeline::Run() {
             if (waitMs > 0) WaitFor(waitMs);
         }
         if (stop_) break;
-        nextScan = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg_.scanIntervalMs);
+        nextScan = std::chrono::steady_clock::now() + std::chrono::milliseconds(scanMs);
 
         if (targetHwnd_) {
             RECT base{}, area{};
@@ -251,7 +259,11 @@ void Pipeline::Run() {
 
         if (!captureOk) continue;
         bool force = force_.exchange(false);
-        if (!capture.Grab(frame)) continue;
+        if (legacyCapture) overlay_.SetCaptureVisibility(false);
+        if (legacyCapture) DwmFlush();
+        const bool grabbed = capture.Grab(frame);
+        if (legacyCapture) overlay_.SetCaptureVisibility(true);
+        if (!grabbed) continue;
 
         bool pruned = false;
         for (size_t i = 0; i < current.size();) {

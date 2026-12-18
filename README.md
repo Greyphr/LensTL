@@ -8,7 +8,9 @@ appear. Text boxes are automatically sized/widened (or the font shrunk) so the E
 ## Requirements
 
 **To run (installed from the installer):**
-- Windows 10 version 2004 (build 19041) or newer, or Windows 11 (64-bit)
+- Windows 10 (64-bit) or Windows 11. **Windows 10 2004 (build 19041)+ is recommended** (flicker-free capture);
+  older Windows 10 builds work in a compatibility mode that briefly hides the overlay during each screen scan
+  (boxes may blink slightly and the scan interval is 250 ms). Windows 8.1/7 are not supported (Windows OCR needs Win10).
 - Administrator approval and an internet connection **once** when clicking **Setup / Repair** (it installs the
   Chinese OCR language through Windows Update, the VC++ runtime if missing, and the Python packages; ~2–3 GB disk)
 - **Offline mode (default):** no API key, works offline after setup (Opus-MT zh→en via CTranslate2 on the CPU)
@@ -170,8 +172,10 @@ Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU in
 
 Key design points:
 
-- The overlay uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, so screen capture never sees the English
-  boxes; OCR always reads the original game pixels.
+- On Windows 10 2004+ the overlay uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, so screen capture never
+  sees the English boxes; OCR always reads the original game pixels. On older Windows 10 builds (where that flag
+  doesn't exist) LensTL falls back to hiding the overlay for each grab (`DwmFlush` + `BitBlt` + show again).
+  `LENSTL_LEGACY_CAPTURE=1` forces this compatibility mode for testing.
 - Transparency uses per-pixel alpha (`UpdateLayeredWindow`) on a click-through layered window, so boxes can be
   translucent and the game keeps all mouse/keyboard input.
 - Translation boxes are measured before drawing: the font shrinks to fit the original box, otherwise the box widens
@@ -197,6 +201,9 @@ Key design points:
   misread (e.g. 开 → 分), and coloured backgrounds can reduce accuracy.
 - **Vertical Chinese text** and text over busy animated backgrounds will be unreliable.
 - **Exclusive fullscreen** games will not show the overlay. Use borderless/windowed fullscreen.
+- **Older Windows 10 builds (before 2004):** no `WDA_EXCLUDEFROMCAPTURE`, so the overlay is hidden briefly during
+  each screen capture (`DwmFlush` + `BitBlt`); translation boxes may blink slightly and the scan interval is at
+  least 250 ms. `LensTL_debug.log` starts with `legacyCapture=1` when this mode is active.
 - Use `[capture] region_*` to scan only the dialogue/menu area for better performance (relative to the monitor or
   the followed app window).
 - `config.ini` comments must be on their own line (start with `;`).

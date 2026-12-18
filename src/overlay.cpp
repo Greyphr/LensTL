@@ -10,6 +10,7 @@ namespace {
 constexpr wchar_t CLASS_NAME[] = L"LensTLOverlay";
 constexpr UINT REFRESH_MSG = WM_APP + 1;
 constexpr UINT BOUNDS_MSG = WM_APP + 2;
+constexpr UINT CAPTURE_VISIBILITY_MSG = WM_APP + 3;
 constexpr UINT_PTR TOPMOST_TIMER = 1;
 }  // namespace
 
@@ -42,7 +43,22 @@ bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg, HICON i
         SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
     }
 
-    excluded_ = SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+    // Windows 10 2004+ hides the overlay from captures with WDA_EXCLUDEFROMCAPTURE, so screen grabs
+    // see the original pixels underneath. Older Windows 10 builds don't support that flag; there
+    // the pipeline hides the overlay just for the duration of each grab instead (DwmFlush + BitBlt),
+    // then shows it again. LENSTL_LEGACY_CAPTURE=1 forces that fallback (also handy for testing).
+    wchar_t envBuf[8] = {};
+    const bool forceLegacy = GetEnvironmentVariableW(L"LENSTL_LEGACY_CAPTURE", envBuf, 8) > 0 && envBuf[0] != L'0';
+    if (forceLegacy) {
+        legacyHide_ = true;
+        excluded_ = true;
+    } else {
+        excluded_ = SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+        if (!excluded_) {
+            legacyHide_ = true;
+            excluded_ = true;
+        }
+    }
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     SetTimer(hwnd_, TOPMOST_TIMER, 1000, nullptr);
@@ -77,6 +93,11 @@ void Overlay::SetBounds(const RECT& screenRect) {
     if (hwnd_) PostMessageW(hwnd_, BOUNDS_MSG, 0, 0);
 }
 
+void Overlay::SetCaptureVisibility(bool visible) {
+    if (!legacyHide_ || !hwnd_) return;
+    SendMessageW(hwnd_, CAPTURE_VISIBILITY_MSG, visible ? 0 : 1, 0);
+}
+
 LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     Overlay* self = nullptr;
     if (m == WM_NCCREATE) {
@@ -96,6 +117,13 @@ LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return MA_NOACTIVATE;
         case REFRESH_MSG:
             InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        case CAPTURE_VISIBILITY_MSG:
+            if (self && self->legacyHide_) {
+                SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                                 (w ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
+            }
             return 0;
         case BOUNDS_MSG:
             if (self) {
