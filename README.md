@@ -35,8 +35,11 @@ Or open the folder in Visual Studio ("Open a local folder") and build `LensTL`.
 2. Copy `config.example.ini` to `config.ini` in that folder. The default is `provider = local`.
 3. **One time only:** double-click `helper\setup_helper.bat`. It creates a Python environment, installs packages and
    downloads and converts the translation model. It needs internet once; after that, translation is fully offline.
-4. Start the game in borderless/windowed mode, then double-click `run_lensTL.bat`. It starts the helper in a
-   minimized window, runs LensTL, and closes the helper when LensTL quits.
+4. Start the game in borderless/windowed mode, then double-click **`LensTL_Launcher.exe`**. Click **Start** to launch
+   the helper (silently, in the background) and LensTL; click **Stop** to stop both. Closing the launcher window keeps
+   everything running — it stays in the system tray with a right-click menu (Show / Start / Stop / Exit). LensTL is
+   stopped automatically when it quits (e.g. `CTRL+ALT+Q`).
+   Alternatively, `run_lensTL.bat` still works and does the same from a console window.
 
 To use DeepL instead, set `provider = deepl` in `config.ini`, add your key under `[deepl]`, and start
 `LensTL.exe` directly.
@@ -66,6 +69,7 @@ Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU in
 | File | Job |
 |---|---|
 | `src/main.cpp` | Startup, monitor selection, hotkeys, message loop |
+| `launcher/launcher.cpp` | `LensTL_Launcher.exe`: Start/Stop window + system tray icon |
 | `src/config.*` | Reads `config.ini` |
 | `src/capture.*` | Screenshot of the monitor/region |
 | `src/ocr.*` | Windows OCR wrapper, splits lines at large gaps |

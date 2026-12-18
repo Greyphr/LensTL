@@ -1,0 +1,484 @@
+// LensTL Launcher - small control window + system tray icon that starts and stops
+// the offline translation helper and LensTL.exe, so the app is easy to run in the background.
+
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+
+#include <string>
+
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
+#define IDI_APPICON 101
+
+namespace {
+
+constexpr wchar_t kClassName[] = L"LensTL_Launcher_Window";
+constexpr wchar_t kWindowTitle[] = L"LensTL Launcher";
+
+constexpr int kCmdShow = 4001;
+constexpr int kCmdStart = 4002;
+constexpr int kCmdStop = 4003;
+constexpr int kCmdExit = 4004;
+
+constexpr UINT kTrayMessage = WM_APP + 1;
+constexpr UINT kTrayIconId = 1;
+constexpr UINT_PTR kTimerStart = 1;
+constexpr UINT_PTR kTimerPoll = 2;
+
+// Give the Python helper a few seconds to load the model before starting LensTL.
+constexpr UINT kHelperStartDelayMs = 5000;
+constexpr UINT kPollIntervalMs = 500;
+
+enum class State { Stopped, Starting, Running };
+
+HINSTANCE g_inst = nullptr;
+HWND g_hwnd = nullptr;
+HWND g_title = nullptr;
+HWND g_status = nullptr;
+HWND g_btnStart = nullptr;
+HWND g_btnStop = nullptr;
+HWND g_hint = nullptr;
+HFONT g_fontTitle = nullptr;
+HFONT g_fontNormal = nullptr;
+HFONT g_fontSmall = nullptr;
+
+NOTIFYICONDATAW g_nid{};
+bool g_trayAdded = false;
+
+State g_state = State::Stopped;
+std::wstring g_statusText;
+
+HANDLE g_helperProc = nullptr;
+HANDLE g_helperJob = nullptr;
+HANDLE g_lensProc = nullptr;
+HANDLE g_lensJob = nullptr;
+
+std::wstring ExeDir() {
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring s(buf, n);
+    size_t pos = s.find_last_of(L"\\/");
+    return pos == std::wstring::npos ? L"." : s.substr(0, pos);
+}
+
+bool FileExists(const std::wstring& path) {
+    DWORD a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool DirExists(const std::wstring& path) {
+    DWORD a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::wstring Join(const std::wstring& a, const std::wstring& b) {
+    return a + L"\\" + b;
+}
+
+bool HelperPython(std::wstring& out) {
+    out = Join(Join(Join(Join(ExeDir(), L"helper"), L".venv"), L"Scripts"), L"python.exe");
+    return FileExists(out);
+}
+
+bool SetupReady(std::wstring* reason = nullptr) {
+    const std::wstring dir = ExeDir();
+    std::wstring python;
+    if (!FileExists(Join(dir, L"LensTL.exe"))) {
+        if (reason) *reason = L"LensTL.exe was not found next to the launcher.";
+        return false;
+    }
+    if (!HelperPython(python)) {
+        if (reason) *reason = L"The helper environment is missing. Run helper\\setup_helper.bat once, then reopen this launcher.";
+        return false;
+    }
+    if (!DirExists(Join(Join(dir, L"helper"), L"model")) || !DirExists(Join(Join(dir, L"helper"), L"tokenizer"))) {
+        if (reason) *reason = L"The offline model is missing. Run helper\\setup_helper.bat once, then reopen this launcher.";
+        return false;
+    }
+    return true;
+}
+
+HANDLE MakeKillOnCloseJob() {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) return nullptr;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof(info));
+    return job;
+}
+
+// Stops a process together with any children it spawned (Job Object kills the whole tree).
+void StopProcess(HANDLE& proc, HANDLE& job) {
+    if (job) {
+        TerminateJobObject(job, 1);
+    } else if (proc) {
+        TerminateProcess(proc, 1);
+    }
+    if (proc) {
+        WaitForSingleObject(proc, 3000);
+        CloseHandle(proc);
+        proc = nullptr;
+    }
+    if (job) {
+        CloseHandle(job);
+        job = nullptr;
+    }
+}
+
+bool ProcessAlive(HANDLE proc) {
+    if (!proc) return false;
+    DWORD code = 0;
+    return GetExitCodeProcess(proc, &code) && code == STILL_ACTIVE;
+}
+
+void SetStatus(const std::wstring& text) {
+    g_statusText = text;
+    if (g_status) SetWindowTextW(g_status, g_statusText.c_str());
+}
+
+void RefreshUi() {
+    if (!g_hwnd) return;
+    if (g_status) SetWindowTextW(g_status, g_statusText.c_str());
+    if (g_btnStart) EnableWindow(g_btnStart, g_state == State::Stopped && SetupReady());
+    if (g_btnStop) EnableWindow(g_btnStop, g_state != State::Stopped);
+}
+
+void StopAll() {
+    KillTimer(g_hwnd, kTimerStart);
+    KillTimer(g_hwnd, kTimerPoll);
+    StopProcess(g_lensProc, g_lensJob);
+    StopProcess(g_helperProc, g_helperJob);
+    g_state = State::Stopped;
+}
+
+void DoStop() {
+    StopAll();
+    SetStatus(L"Stopped. Click Start to launch LensTL.");
+    RefreshUi();
+}
+
+void DoLaunchLensTL() {
+    KillTimer(g_hwnd, kTimerStart);
+    if (g_state != State::Starting) return;
+
+    if (!ProcessAlive(g_helperProc)) {
+        StopAll();
+        SetStatus(L"The translation helper exited during startup. Is port 8765 already in use?");
+        RefreshUi();
+        return;
+    }
+
+    const std::wstring dir = ExeDir();
+    const std::wstring exe = Join(dir, L"LensTL.exe");
+    std::wstring cmd = L"\"" + exe + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    HANDLE job = MakeKillOnCloseJob();
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi);
+    if (!ok) {
+        if (job) CloseHandle(job);
+        StopAll();
+        SetStatus(L"Could not start LensTL.exe.");
+        RefreshUi();
+        return;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    CloseHandle(pi.hThread);
+    g_lensProc = pi.hProcess;
+    g_lensJob = job;
+    g_state = State::Running;
+    SetStatus(L"Running - LensTL overlay is active in the background.");
+    RefreshUi();
+    SetTimer(g_hwnd, kTimerPoll, kPollIntervalMs, nullptr);
+}
+
+void DoStart() {
+    if (g_state != State::Stopped) return;
+    std::wstring reason;
+    if (!SetupReady(&reason)) {
+        SetStatus(reason);
+        RefreshUi();
+        return;
+    }
+
+    const std::wstring dir = ExeDir();
+    const std::wstring helperDir = Join(dir, L"helper");
+    const std::wstring python = Join(Join(helperDir, L".venv"), L"Scripts\\python.exe");
+    const std::wstring server = Join(helperDir, L"server.py");
+    std::wstring cmd = L"\"" + python + L"\" \"" + server + L"\"";
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    HANDLE job = MakeKillOnCloseJob();
+    // CREATE_NO_WINDOW: the helper runs silently in the background (no console window).
+    BOOL ok = CreateProcessW(python.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                             helperDir.c_str(), &si, &pi);
+    if (!ok) {
+        if (job) CloseHandle(job);
+        SetStatus(L"Could not start the translation helper.");
+        RefreshUi();
+        return;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    CloseHandle(pi.hThread);
+    g_helperProc = pi.hProcess;
+    g_helperJob = job;
+
+    g_state = State::Starting;
+    SetStatus(L"Starting translation helper...");
+    RefreshUi();
+    SetTimer(g_hwnd, kTimerStart, kHelperStartDelayMs, nullptr);
+}
+
+void PollProcesses() {
+    if (g_state != State::Running) return;
+
+    if (g_lensProc && !ProcessAlive(g_lensProc)) {
+        DWORD code = 0;
+        GetExitCodeProcess(g_lensProc, &code);
+        StopAll();
+        if (code == 0) {
+            SetStatus(L"LensTL was closed. Helper stopped.");
+        } else {
+            SetStatus(L"LensTL exited with code " + std::to_wstring(code) + L". Helper stopped.");
+        }
+        RefreshUi();
+        return;
+    }
+
+    if (g_helperProc && !ProcessAlive(g_helperProc)) {
+        CloseHandle(g_helperProc);
+        g_helperProc = nullptr;
+        if (g_helperJob) {
+            CloseHandle(g_helperJob);
+            g_helperJob = nullptr;
+        }
+        SetStatus(L"The translation helper stopped unexpectedly. Stop and Start to restart it.");
+        RefreshUi();
+    }
+}
+
+void ShowTrayMenu(HWND hwnd) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    const bool canStart = g_state == State::Stopped && SetupReady();
+    const bool canStop = g_state != State::Stopped;
+    AppendMenuW(menu, MF_STRING, kCmdShow, L"Show LensTL Launcher");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (canStart ? 0 : MF_GRAYED), kCmdStart, L"Start LensTL");
+    AppendMenuW(menu, MF_STRING | (canStop ? 0 : MF_GRAYED), kCmdStop, L"Stop LensTL");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+}
+
+void AddTrayIcon(HWND hwnd) {
+    g_nid = {};
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = hwnd;
+    g_nid.uID = kTrayIconId;
+    g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    g_nid.uCallbackMessage = kTrayMessage;
+    g_nid.hIcon = static_cast<HICON>(LoadImageW(g_inst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                               LR_DEFAULTCOLOR));
+    if (!g_nid.hIcon) {
+        g_nid.hIcon = static_cast<HICON>(LoadImageW(g_inst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 0, 0,
+                                                   LR_DEFAULTSIZE));
+    }
+    lstrcpynW(g_nid.szTip, L"LensTL Launcher", ARRAYSIZE(g_nid.szTip));
+    g_trayAdded = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
+}
+
+void RemoveTrayIcon() {
+    if (g_trayAdded) {
+        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        g_trayAdded = false;
+    }
+    if (g_nid.hIcon) {
+        DestroyIcon(g_nid.hIcon);
+        g_nid.hIcon = nullptr;
+    }
+}
+
+void ShowMainWindow(HWND hwnd) {
+    ShowWindow(hwnd, SW_SHOW);
+    ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+}
+
+HWND MakeControl(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, DWORD exStyle, int x, int y,
+                 int w, int h, int id, HFONT font) {
+    HWND c = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent,
+                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_inst, nullptr);
+    if (c && font) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    return c;
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            g_hwnd = hwnd;
+
+            g_fontTitle = CreateFontW(-18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                      DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            g_fontNormal = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                       DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            g_fontSmall = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                      DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+
+            g_title = MakeControl(hwnd, L"STATIC", L"LensTL Launcher", SS_LEFT, 0, 20, 14, 400, 28, 0, g_fontTitle);
+            g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 46, 400, 48, 0, g_fontNormal);
+            g_btnStart = MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 20, 104, 118,
+                                     34, kCmdStart, g_fontNormal);
+            g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 104, 118, 34,
+                                    kCmdStop, g_fontNormal);
+            g_hint = MakeControl(hwnd, L"STATIC",
+                                 L"Close this window to keep LensTL running in the system tray. "
+                                 L"Use the tray icon to show this window, start/stop, or exit.",
+                                 SS_LEFT, 0, 20, 152, 400, 44, 0, g_fontSmall);
+
+            std::wstring reason;
+            if (!SetupReady(&reason)) {
+                SetStatus(reason);
+            } else {
+                SetStatus(L"Stopped. Click Start to launch LensTL.");
+            }
+            RefreshUi();
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            // Draw static labels directly on the window background (no grey boxes).
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        }
+        case WM_COMMAND: {
+            const int id = LOWORD(wParam);
+            switch (id) {
+                case kCmdStart: DoStart(); break;
+                case kCmdStop: DoStop(); break;
+                case kCmdShow: ShowMainWindow(hwnd); break;
+                case kCmdExit:
+                    StopAll();
+                    RemoveTrayIcon();
+                    DestroyWindow(hwnd);
+                    break;
+                default: break;
+            }
+            return 0;
+        }
+        case kTrayMessage: {
+            const UINT ev = LOWORD(lParam);
+            if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+                ShowTrayMenu(hwnd);
+            } else if (ev == WM_LBUTTONDBLCLK) {
+                ShowMainWindow(hwnd);
+            }
+            return 0;
+        }
+        case WM_TIMER: {
+            if (wParam == kTimerStart) {
+                DoLaunchLensTL();
+            } else if (wParam == kTimerPoll) {
+                PollProcesses();
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            // Hide to the tray instead of quitting; the app keeps running in the background.
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        case WM_DESTROY:
+            RemoveTrayIcon();
+            if (g_fontTitle) DeleteObject(g_fontTitle);
+            if (g_fontNormal) DeleteObject(g_fontNormal);
+            if (g_fontSmall) DeleteObject(g_fontSmall);
+            PostQuitMessage(0);
+            return 0;
+        default: break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    // Single instance: if the launcher is already running (maybe hidden in the tray), show it instead.
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LensTL_Launcher_SingleInstance");
+    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (HWND existing = FindWindowW(kClassName, nullptr)) {
+            ShowMainWindow(existing);
+        }
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    g_inst = inst;
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&icc);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = &WndProc;
+    wc.hInstance = inst;
+    wc.hIcon = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 0, 0,
+                                             LR_DEFAULTSIZE | LR_DEFAULTCOLOR));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                               LR_DEFAULTCOLOR));
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = kClassName;
+    if (!RegisterClassExW(&wc)) {
+        if (mutex) CloseHandle(mutex);
+        return 1;
+    }
+
+    // Fixed-size window (client 440 x 212).
+    RECT rc{0, 0, 440, 212};
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    AdjustWindowRectEx(&rc, style, FALSE, 0);
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int x = work.left + ((work.right - work.left) - w) / 2;
+    const int y = work.top + ((work.bottom - work.top) - h) / 2;
+
+    HWND hwnd = CreateWindowExW(0, kClassName, kWindowTitle, style, x, y, w, h, nullptr, nullptr, inst, nullptr);
+    if (!hwnd) {
+        if (mutex) CloseHandle(mutex);
+        return 1;
+    }
+
+    AddTrayIcon(hwnd);
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    StopAll();
+    if (mutex) {
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+    }
+    return 0;
+}
