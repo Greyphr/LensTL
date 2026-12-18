@@ -12,3 +12,4 @@ __pycache__/
 .vs/
 *.user
 *.suo
+/dist/
