@@ -27,7 +27,9 @@ int GetInt(const wchar_t* path, const wchar_t* section, const wchar_t* key, int 
     return GetPrivateProfileIntW(section, key, def, path);
 }
 
-Hotkey ParseHotkey(const std::wstring& text, const Hotkey& fallback) {
+}  // namespace
+
+Hotkey ParseHotkeyString(const std::wstring& text, const Hotkey& fallback) {
     std::vector<std::wstring> tokens;
     std::wstring tok;
     for (wchar_t c : text + L"+") {
@@ -57,8 +59,6 @@ Hotkey ParseHotkey(const std::wstring& text, const Hotkey& fallback) {
     }
     return hk.vk ? hk : fallback;
 }
-
-}  // namespace
 
 std::wstring Config::Endpoint() const {
     if (provider == L"deepl") {
@@ -114,8 +114,8 @@ Config Config::Load(const std::wstring& path) {
     c.fontPx = std::clamp(GetInt(p, L"overlay", L"font_px", c.fontPx), 6, 96);
     c.bgOpacityPct = std::clamp(GetInt(p, L"overlay", L"bg_opacity", c.bgOpacityPct), 0, 100);
 
-    c.hkToggle = ParseHotkey(GetStr(p, L"hotkeys", L"toggle", L"CTRL+ALT+T"), c.hkToggle);
-    c.hkRefresh = ParseHotkey(GetStr(p, L"hotkeys", L"refresh", L"CTRL+ALT+R"), c.hkRefresh);
-    c.hkQuit = ParseHotkey(GetStr(p, L"hotkeys", L"quit", L"CTRL+ALT+Q"), c.hkQuit);
+    c.hkToggle = ParseHotkeyString(GetStr(p, L"hotkeys", L"toggle", L"CTRL+ALT+T"), c.hkToggle);
+    c.hkRefresh = ParseHotkeyString(GetStr(p, L"hotkeys", L"refresh", L"CTRL+ALT+R"), c.hkRefresh);
+    c.hkQuit = ParseHotkeyString(GetStr(p, L"hotkeys", L"quit", L"CTRL+ALT+Q"), c.hkQuit);
     return c;
 }

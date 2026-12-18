@@ -56,6 +56,9 @@ struct LaunchArgs {
     int autoFont = -1;
     int fontPx = -1;
     int bgOpacity = -1;
+    std::wstring hkToggle;
+    std::wstring hkRefresh;
+    std::wstring hkQuit;
 };
 
 bool ParseIntArg(const std::wstring& arg, const std::wstring& prefix, int& out) {
@@ -83,6 +86,12 @@ LaunchArgs ParseLaunchArgs() {
             if (end != a.c_str() + targetPrefix.size() && v != 0) {
                 out.target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(v));
             }
+        } else if (a.rfind(L"--hk-toggle=", 0) == 0) {
+            out.hkToggle = a.substr(12);
+        } else if (a.rfind(L"--hk-refresh=", 0) == 0) {
+            out.hkRefresh = a.substr(13);
+        } else if (a.rfind(L"--hk-quit=", 0) == 0) {
+            out.hkQuit = a.substr(10);
         } else {
             int v = 0;
             if (ParseIntArg(a, L"--auto-font=", v)) out.autoFont = v;
@@ -107,6 +116,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (args.autoFont >= 0) cfg.autoFontSize = args.autoFont != 0;
     if (args.fontPx > 0) cfg.fontPx = std::clamp(args.fontPx, 6, 96);
     if (args.bgOpacity >= 0) cfg.bgOpacityPct = std::clamp(args.bgOpacity, 0, 100);
+    if (!args.hkToggle.empty()) cfg.hkToggle = ParseHotkeyString(args.hkToggle, cfg.hkToggle);
+    if (!args.hkRefresh.empty()) cfg.hkRefresh = ParseHotkeyString(args.hkRefresh, cfg.hkRefresh);
+    if (!args.hkQuit.empty()) cfg.hkQuit = ParseHotkeyString(args.hkQuit, cfg.hkQuit);
 
     const bool useDeepL = (cfg.provider == L"deepl");
     if (!useDeepL && cfg.provider != L"local") {

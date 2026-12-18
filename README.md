@@ -105,13 +105,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install_lensTl.ps1 -CheckOnl
 Then start `LensTL_Launcher.exe` and click **Start**. (The exes are unsigned, so SmartScreen may ask you to confirm
 the first launch.)
 
-Default hotkeys (change in `config.ini`):
+Default hotkeys (change them in the launcher's **Hotkeys** tab, or in `config.ini` for LensTL-only use):
 
-| Action | Default |
-|---|---|
-| Toggle overlay on/off | `CTRL+ALT+T` |
-| Force a rescan now | `CTRL+ALT+R` |
-| Quit | `CTRL+ALT+Q` |
+| Action | Default | Handled by |
+|---|---|---|
+| Start LensTL (helper + overlay) | `CTRL+ALT+S` | LensTL Launcher (works even while hidden in the tray) |
+| Stop LensTL (helper + overlay) | `CTRL+ALT+X` | LensTL Launcher |
+| Toggle overlay on/off | `CTRL+ALT+T` | LensTL |
+| Force a rescan now | `CTRL+ALT+R` | LensTL |
+| Quit LensTL | `CTRL+ALT+Q` | LensTL |
+
+In the launcher: open the **Hotkeys** tab, click a box and press the key combination you want (Esc/Backspace clears
+it). Hotkeys are saved in `launcher.ini` (`[hotkeys]`); Start/Stop apply immediately, and the overlay hotkeys are
+passed to `LensTL.exe` when it starts (`--hk-toggle=`, `--hk-refresh=`, `--hk-quit=`). Each action must use a
+different combination.
 
 If something goes wrong (bad key, quota, network), a small red status line appears in the
 top-left corner of the overlay.

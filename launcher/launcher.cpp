@@ -32,6 +32,15 @@ constexpr int kIdRefresh = 4011;
 constexpr int kIdAutoFont = 4020;
 constexpr int kIdFontSlider = 4021;
 constexpr int kIdOpacitySlider = 4022;
+constexpr int kIdHkStart = 4030;
+constexpr int kIdHkStop = 4031;
+constexpr int kIdHkToggle = 4032;
+constexpr int kIdHkRefresh = 4033;
+constexpr int kIdHkQuit = 4034;
+constexpr int kIdTabs = 4040;
+
+constexpr UINT kHotkeyStartId = 0x4C01;
+constexpr UINT kHotkeyStopId = 0x4C02;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
@@ -59,11 +68,26 @@ HWND g_sliderOpacity = nullptr;
 HWND g_lblFont = nullptr;
 HWND g_lblOpacity = nullptr;
 HWND g_hint = nullptr;
+HWND g_tabs = nullptr;
+HWND g_hkEdits[5] = {};
+WNDPROC g_hkOldProc[5] = {};
+HWND g_hkNote = nullptr;
+std::vector<HWND> g_mainPage;
+std::vector<HWND> g_hotkeyPage;
+int g_currentTab = 0;
 
 // Display settings (persisted in launcher.ini next to the exe).
 bool g_autoFont = true;
 int g_fontPx = 20;
 int g_bgOpacity = 75;
+
+// Hotkey settings (text form, e.g. "CTRL+ALT+S"). Start/Stop belong to the launcher; the others are
+// passed to LensTL.exe when it is launched.
+std::wstring g_hkStart = L"CTRL+ALT+S";
+std::wstring g_hkStop = L"CTRL+ALT+X";
+std::wstring g_hkToggle = L"CTRL+ALT+T";
+std::wstring g_hkRefresh = L"CTRL+ALT+R";
+std::wstring g_hkQuit = L"CTRL+ALT+Q";
 HFONT g_fontTitle = nullptr;
 HFONT g_fontNormal = nullptr;
 HFONT g_fontSmall = nullptr;
@@ -337,11 +361,77 @@ std::wstring LauncherIniPath() {
     return Join(ExeDir(), L"launcher.ini");
 }
 
+struct ParsedHotkey {
+    UINT mods = 0;
+    UINT vk = 0;
+    bool valid = false;
+};
+
+std::wstring TrimUpper(std::wstring s) {
+    for (auto& c : s) c = static_cast<wchar_t>(towupper(c));
+    size_t a = 0, b = s.size();
+    while (a < b && iswspace(s[a])) ++a;
+    while (b > a && iswspace(s[b - 1])) --b;
+    return s.substr(a, b - a);
+}
+
+// Parses "CTRL+ALT+S", "F8", "SHIFT+F9" ... (same format as config.ini [hotkeys]).
+ParsedHotkey ParseHotkeyStr(const std::wstring& raw) {
+    ParsedHotkey out;
+    const std::wstring text = TrimUpper(raw);
+    if (text.empty()) return out;
+    out.mods = MOD_NOREPEAT;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        const size_t plus = text.find(L'+', pos);
+        std::wstring tok = TrimUpper(text.substr(pos, plus == std::wstring::npos ? std::wstring::npos : plus - pos));
+        if (tok.empty()) return ParsedHotkey{};
+        if (tok == L"CTRL" || tok == L"CONTROL") {
+            out.mods |= MOD_CONTROL;
+        } else if (tok == L"ALT") {
+            out.mods |= MOD_ALT;
+        } else if (tok == L"SHIFT") {
+            out.mods |= MOD_SHIFT;
+        } else if (tok == L"WIN") {
+            out.mods |= MOD_WIN;
+        } else if (tok.size() >= 2 && tok[0] == L'F') {
+            bool digits = true;
+            for (size_t k = 1; k < tok.size(); ++k) {
+                if (!iswdigit(tok[k])) digits = false;
+            }
+            const int n = digits ? _wtoi(tok.c_str() + 1) : 0;
+            if (n < 1 || n > 24 || out.vk) return ParsedHotkey{};
+            out.vk = static_cast<UINT>(VK_F1 + n - 1);
+        } else if (tok.size() == 1 && iswalnum(tok[0])) {
+            if (out.vk) return ParsedHotkey{};
+            out.vk = static_cast<UINT>(tok[0]);
+        } else {
+            return ParsedHotkey{};
+        }
+        if (plus == std::wstring::npos) break;
+        pos = plus + 1;
+    }
+    out.valid = out.vk != 0;
+    return out;
+}
+
 void LoadSettings() {
     const std::wstring ini = LauncherIniPath();
     g_autoFont = GetPrivateProfileIntW(L"display", L"auto_font", 1, ini.c_str()) != 0;
     g_fontPx = std::clamp<int>(GetPrivateProfileIntW(L"display", L"font_px", 20, ini.c_str()), 10, 48);
     g_bgOpacity = std::clamp<int>(GetPrivateProfileIntW(L"display", L"bg_opacity", 75, ini.c_str()), 0, 100);
+
+    auto loadHk = [&](const wchar_t* key, const wchar_t* def) -> std::wstring {
+        wchar_t buf[128] = {};
+        GetPrivateProfileStringW(L"hotkeys", key, def, buf, 128, ini.c_str());
+        const std::wstring s = TrimUpper(buf);
+        return ParseHotkeyStr(s).valid ? s : std::wstring(def);
+    };
+    g_hkStart = loadHk(L"start", L"CTRL+ALT+S");
+    g_hkStop = loadHk(L"stop", L"CTRL+ALT+X");
+    g_hkToggle = loadHk(L"toggle", L"CTRL+ALT+T");
+    g_hkRefresh = loadHk(L"refresh", L"CTRL+ALT+R");
+    g_hkQuit = loadHk(L"quit", L"CTRL+ALT+Q");
 }
 
 void SaveSettings() {
@@ -349,6 +439,11 @@ void SaveSettings() {
     WritePrivateProfileStringW(L"display", L"auto_font", g_autoFont ? L"1" : L"0", ini.c_str());
     WritePrivateProfileStringW(L"display", L"font_px", std::to_wstring(g_fontPx).c_str(), ini.c_str());
     WritePrivateProfileStringW(L"display", L"bg_opacity", std::to_wstring(g_bgOpacity).c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"hotkeys", L"start", g_hkStart.c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"hotkeys", L"stop", g_hkStop.c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"hotkeys", L"toggle", g_hkToggle.c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"hotkeys", L"refresh", g_hkRefresh.c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"hotkeys", L"quit", g_hkQuit.c_str(), ini.c_str());
 }
 
 void UpdateSettingLabels() {
@@ -357,6 +452,123 @@ void UpdateSettingLabels() {
         SetWindowTextW(g_lblFont, t.c_str());
     }
     if (g_lblOpacity) SetWindowTextW(g_lblOpacity, (std::to_wstring(g_bgOpacity) + L"%").c_str());
+}
+
+void SetHotkeyNote(const std::wstring& text) {
+    if (g_hkNote) SetWindowTextW(g_hkNote, text.c_str());
+}
+
+std::wstring KeyNameFromVk(UINT vk) {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
+        return std::wstring(1, static_cast<wchar_t>(vk));
+    }
+    if (vk >= VK_F1 && vk <= VK_F24) return L"F" + std::to_wstring(vk - VK_F1 + 1);
+    return L"";
+}
+
+// Hotkey edit boxes capture key combinations instead of accepting typed text.
+LRESULT CALLBACK HotkeyEditProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) {
+    int idx = -1;
+    for (int i = 0; i < 5; ++i) {
+        if (g_hkEdits[i] == h) {
+            idx = i;
+            break;
+        }
+    }
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        const UINT vk = static_cast<UINT>(wParam);
+        if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN) return 0;
+        if (vk == VK_ESCAPE || vk == VK_BACK || vk == VK_DELETE) {
+            SetWindowTextW(h, L"");
+            return 0;
+        }
+        const std::wstring key = KeyNameFromVk(vk);
+        if (key.empty()) return 0;
+        std::wstring combo;
+        if (GetKeyState(VK_CONTROL) & 0x8000) combo += L"CTRL+";
+        if (GetKeyState(VK_MENU) & 0x8000) combo += L"ALT+";
+        if (GetKeyState(VK_SHIFT) & 0x8000) combo += L"SHIFT+";
+        if ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) combo += L"WIN+";
+        combo += key;
+        SetWindowTextW(h, combo.c_str());
+        return 0;
+    }
+    if (msg == WM_CHAR) return 0;
+    if (idx >= 0 && g_hkOldProc[idx]) return CallWindowProcW(g_hkOldProc[idx], h, msg, wParam, lParam);
+    return DefWindowProcW(h, msg, wParam, lParam);
+}
+
+void UnregisterLauncherHotkeys() {
+    if (g_hwnd) {
+        UnregisterHotKey(g_hwnd, kHotkeyStartId);
+        UnregisterHotKey(g_hwnd, kHotkeyStopId);
+    }
+}
+
+bool RegisterLauncherHotkeys() {
+    if (!g_hwnd) return true;
+    UnregisterLauncherHotkeys();
+    bool ok = true;
+    const ParsedHotkey s = ParseHotkeyStr(g_hkStart);
+    if (s.valid) {
+        const bool r = RegisterHotKey(g_hwnd, kHotkeyStartId, s.mods, s.vk) != FALSE;
+        ok = ok && r;
+    }
+    const ParsedHotkey q = ParseHotkeyStr(g_hkStop);
+    if (q.valid) {
+        const bool r = RegisterHotKey(g_hwnd, kHotkeyStopId, q.mods, q.vk) != FALSE;
+        ok = ok && r;
+    }
+    return ok;
+}
+
+// Reads the hotkey edit boxes, validates them, saves to launcher.ini and re-registers Start/Stop.
+bool ApplyHotkeysFromUi() {
+    if (!g_hkEdits[0]) return true;
+    std::wstring v[5];
+    for (int i = 0; i < 5; ++i) {
+        wchar_t buf[128] = {};
+        GetWindowTextW(g_hkEdits[i], buf, 128);
+        v[i] = TrimUpper(buf);
+        SetWindowTextW(g_hkEdits[i], v[i].c_str());
+        if (!ParseHotkeyStr(v[i]).valid) {
+            SetHotkeyNote(L"Invalid hotkey \"" + v[i] + L"\". Example: CTRL+ALT+S or F8.");
+            RegisterLauncherHotkeys();  // keep the previous valid hotkeys working
+            return false;
+        }
+    }
+    for (int i = 0; i < 5; ++i) {
+        for (int j = i + 1; j < 5; ++j) {
+            if (v[i] == v[j]) {
+                SetHotkeyNote(L"Each action needs a different hotkey (duplicate: " + v[i] + L").");
+                RegisterLauncherHotkeys();
+                return false;
+            }
+        }
+    }
+    g_hkStart = v[0];
+    g_hkStop = v[1];
+    g_hkToggle = v[2];
+    g_hkRefresh = v[3];
+    g_hkQuit = v[4];
+    SaveSettings();
+    if (!RegisterLauncherHotkeys()) {
+        SetHotkeyNote(L"Saved, but a Start/Stop hotkey is already used by another app.");
+    } else {
+        SetHotkeyNote(L"Hotkeys saved. Start/Stop work now; overlay hotkeys apply next Start.");
+    }
+    return true;
+}
+
+void SwitchTab() {
+    if (!g_tabs) return;
+    const bool hot = TabCtrl_GetCurSel(g_tabs) == 1;
+    for (HWND c : g_mainPage) {
+        if (c) ShowWindow(c, hot ? SW_HIDE : SW_SHOW);
+    }
+    for (HWND c : g_hotkeyPage) {
+        if (c) ShowWindow(c, hot ? SW_SHOW : SW_HIDE);
+    }
 }
 
 void RefreshUi() {
@@ -460,6 +672,9 @@ void DoLaunchLensTL() {
     cmd += L" --auto-font=" + std::wstring(g_autoFont ? L"1" : L"0");
     cmd += L" --font-px=" + std::to_wstring(g_fontPx);
     cmd += L" --bg-opacity=" + std::to_wstring(g_bgOpacity);
+    cmd += L" --hk-toggle=" + g_hkToggle;
+    cmd += L" --hk-refresh=" + g_hkRefresh;
+    cmd += L" --hk-quit=" + g_hkQuit;
     SaveSettings();
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -663,35 +878,99 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_title = MakeControl(hwnd, L"STATIC", L"LensTL Launcher", SS_LEFT, 0, 20, 14, 400, 28, 0, g_fontTitle);
             g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 44, 400, 44, 0, g_fontNormal);
 
-            MakeControl(hwnd, L"STATIC", L"Show translations over:", SS_LEFT, 0, 20, 94, 400, 18, 0, g_fontNormal);
-            g_combo = MakeControl(hwnd, L"COMBOBOX", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, 20, 116,
-                                  324, 240, kIdTargetCombo, g_fontNormal);
-            g_btnRefresh = MakeControl(hwnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 0, 352, 115, 68, 26,
-                                       kIdRefresh, g_fontSmall);
+            g_tabs = MakeControl(hwnd, L"SysTabControl32", nullptr, WS_TABSTOP, 0, 16, 78, 408, 238, kIdTabs,
+                                 g_fontNormal);
+            if (g_tabs) {
+                TCITEMW ti{};
+                ti.mask = TCIF_TEXT;
+                ti.pszText = const_cast<LPWSTR>(L"Main");
+                TabCtrl_InsertItem(g_tabs, 0, &ti);
+                ti.pszText = const_cast<LPWSTR>(L"Hotkeys");
+                TabCtrl_InsertItem(g_tabs, 1, &ti);
+            }
 
-            // Display options: font sizing + background opacity.
-            g_chkAuto = MakeControl(hwnd, L"BUTTON", L"Auto-fit font to the text box",
-                                    BS_AUTOCHECKBOX | WS_TABSTOP, 0, 20, 146, 300, 20, kIdAutoFont, g_fontSmall);
-            MakeControl(hwnd, L"STATIC", L"Font size:", SS_LEFT, 0, 20, 172, 70, 18, 0, g_fontSmall);
-            g_sliderFont = MakeControl(hwnd, L"msctls_trackbar32", nullptr, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP,
-                                       0, 92, 166, 234, 26, kIdFontSlider, g_fontSmall);
-            g_lblFont = MakeControl(hwnd, L"STATIC", L"Auto", SS_LEFT, 0, 334, 172, 70, 18, 0, g_fontSmall);
-            MakeControl(hwnd, L"STATIC", L"Background opacity:", SS_LEFT, 0, 20, 200, 128, 18, 0, g_fontSmall);
-            g_sliderOpacity = MakeControl(hwnd, L"msctls_trackbar32", nullptr, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP,
-                                          0, 150, 194, 176, 26, kIdOpacitySlider, g_fontSmall);
-            g_lblOpacity = MakeControl(hwnd, L"STATIC", L"75%", SS_LEFT, 0, 334, 200, 70, 18, 0, g_fontSmall);
+            auto addMain = [&](HWND c) {
+                g_mainPage.push_back(c);
+                return c;
+            };
+            auto addHot = [&](HWND c) {
+                g_hotkeyPage.push_back(c);
+                return c;
+            };
 
-            g_btnStart = MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 20, 232, 118,
-                                     34, kCmdStart, g_fontNormal);
-            g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 232, 118, 34,
-                                    kCmdStop, g_fontNormal);
-            g_btnSetup = MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_PUSHBUTTON | WS_TABSTOP, 0, 276, 232,
-                                     144, 34, kCmdSetup, g_fontNormal);
+            // ---- Main tab ----
+            addMain(MakeControl(hwnd, L"STATIC", L"Show translations over:", SS_LEFT, 0, 28, 108, 300, 16, 0,
+                                g_fontSmall));
+            g_combo = addMain(MakeControl(hwnd, L"COMBOBOX", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0,
+                                          28, 126, 310, 240, kIdTargetCombo, g_fontSmall));
+            g_btnRefresh = addMain(MakeControl(hwnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 0, 344, 125,
+                                               68, 26, kIdRefresh, g_fontSmall));
+
+            g_chkAuto = addMain(MakeControl(hwnd, L"BUTTON", L"Auto-fit font to the text box",
+                                            BS_AUTOCHECKBOX | WS_TABSTOP, 0, 28, 156, 300, 18, kIdAutoFont,
+                                            g_fontSmall));
+            addMain(MakeControl(hwnd, L"STATIC", L"Font size:", SS_LEFT, 0, 28, 180, 68, 16, 0, g_fontSmall));
+            g_sliderFont = addMain(MakeControl(hwnd, L"msctls_trackbar32", nullptr,
+                                               TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, 98, 174, 232, 26,
+                                               kIdFontSlider, g_fontSmall));
+            g_lblFont = addMain(MakeControl(hwnd, L"STATIC", L"Auto", SS_LEFT, 0, 336, 180, 70, 16, 0, g_fontSmall));
+            addMain(MakeControl(hwnd, L"STATIC", L"Background opacity:", SS_LEFT, 0, 28, 206, 118, 16, 0,
+                                g_fontSmall));
+            g_sliderOpacity = addMain(MakeControl(hwnd, L"msctls_trackbar32", nullptr,
+                                                  TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, 146, 200, 184, 26,
+                                                  kIdOpacitySlider, g_fontSmall));
+            g_lblOpacity = addMain(MakeControl(hwnd, L"STATIC", L"75%", SS_LEFT, 0, 336, 206, 70, 16, 0,
+                                               g_fontSmall));
+
+            g_btnStart = addMain(MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 28, 240,
+                                             120, 32, kCmdStart, g_fontNormal));
+            g_btnStop = addMain(MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 156, 240, 120,
+                                            32, kCmdStop, g_fontNormal));
+            g_btnSetup = addMain(MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_PUSHBUTTON | WS_TABSTOP, 0, 284,
+                                             240, 128, 32, kCmdSetup, g_fontNormal));
+
+            // ---- Hotkeys tab ----
+            struct HkRow {
+                const wchar_t* label;
+                int id;
+                const wchar_t* value;
+            };
+            const HkRow rows[5] = {
+                {L"Start LensTL:", kIdHkStart, g_hkStart.c_str()},
+                {L"Stop LensTL:", kIdHkStop, g_hkStop.c_str()},
+                {L"Toggle overlay on/off:", kIdHkToggle, g_hkToggle.c_str()},
+                {L"Force rescan:", kIdHkRefresh, g_hkRefresh.c_str()},
+                {L"Quit LensTL:", kIdHkQuit, g_hkQuit.c_str()},
+            };
+            int rowY = 108;
+            for (int i = 0; i < 5; ++i) {
+                addHot(MakeControl(hwnd, L"STATIC", rows[i].label, SS_LEFT, 0, 28, rowY + 3, 160, 18, 0,
+                                   g_fontSmall));
+                HWND e = addHot(MakeControl(hwnd, L"EDIT", rows[i].value, ES_LEFT | ES_AUTOHSCROLL | WS_TABSTOP,
+                                            WS_EX_CLIENTEDGE, 190, rowY, 140, 22, rows[i].id, g_fontSmall));
+                g_hkEdits[i] = e;
+                if (e) {
+                    g_hkOldProc[i] = reinterpret_cast<WNDPROC>(
+                        SetWindowLongPtrW(e, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HotkeyEditProc)));
+                }
+                rowY += 28;
+            }
+            g_hkNote = addHot(MakeControl(
+                hwnd, L"STATIC",
+                L"Click a box and press the keys you want (e.g. CTRL+ALT+S).\r\n"
+                L"Start / Stop work from anywhere; Toggle, Rescan and Quit apply when LensTL starts.",
+                SS_LEFT, 0, 28, 252, 384, 52, 0, g_fontSmall));
+
             g_hint = MakeControl(hwnd, L"STATIC",
                                  L"LensTL follows the selected app window: the overlay only appears while that app is "
                                  L"in front and moves with it. Choose Full screen to cover the whole monitor. "
                                  L"Close this window to keep LensTL running in the system tray.",
-                                 SS_LEFT, 0, 20, 276, 400, 66, 0, g_fontSmall);
+                                 SS_LEFT, 0, 20, 324, 400, 66, 0, g_fontSmall);
+
+            for (HWND c : g_hotkeyPage) {
+                if (c) ShowWindow(c, SW_HIDE);
+            }
+            g_currentTab = 0;
 
             if (g_chkAuto) {
                 SendMessageW(g_chkAuto, BM_SETCHECK, g_autoFont ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -717,6 +996,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 SetStatus(L"Stopped. Click Start to launch LensTL.");
             }
             RefreshUi();
+            RegisterLauncherHotkeys();
             return 0;
         }
         case WM_CTLCOLORSTATIC: {
@@ -737,6 +1017,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     UpdateSettingLabels();
                     SaveSettings();
                     RefreshUi();
+                }
+                return 0;
+            }
+            if (id >= kIdHkStart && id <= kIdHkQuit) {
+                if (HIWORD(wParam) == EN_SETFOCUS) {
+                    // Temporarily release Start/Stop hotkeys so the combination can be captured.
+                    UnregisterLauncherHotkeys();
+                    SendMessageW(reinterpret_cast<HWND>(lParam), EM_SETSEL, 0, -1);
+                } else if (HIWORD(wParam) == EN_KILLFOCUS) {
+                    ApplyHotkeysFromUi();
                 }
                 return 0;
             }
@@ -765,6 +1055,26 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (LOWORD(wParam) == TB_ENDTRACK) SaveSettings();
             return 0;
         }
+        case WM_NOTIFY: {
+            auto* nm = reinterpret_cast<NMHDR*>(lParam);
+            if (nm && nm->idFrom == kIdTabs && nm->code == TCN_SELCHANGE) {
+                const int sel = TabCtrl_GetCurSel(g_tabs);
+                if (sel == g_currentTab) return 0;
+                if (g_currentTab == 1) ApplyHotkeysFromUi();
+                g_currentTab = sel;
+                SwitchTab();
+                if (g_currentTab == 0) SetFocus(g_tabs);
+            }
+            return 0;
+        }
+        case WM_HOTKEY: {
+            if (wParam == kHotkeyStartId) {
+                if (g_state == State::Stopped) DoStart();
+            } else if (wParam == kHotkeyStopId) {
+                if (g_state == State::Starting || g_state == State::Running) DoStop();
+            }
+            return 0;
+        }
         case kTrayMessage: {
             const UINT ev = LOWORD(lParam);
             if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
@@ -784,9 +1094,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_CLOSE:
             // Hide to the tray instead of quitting; the app keeps running in the background.
+            // Move focus off a hotkey edit first so its value is applied and Start/Stop hotkeys re-register.
+            if (g_currentTab == 1 && g_tabs) SetFocus(g_tabs);
             ShowWindow(hwnd, SW_HIDE);
             return 0;
         case WM_DESTROY:
+            UnregisterLauncherHotkeys();
             SaveSettings();
             if (g_setupProc) {
                 CloseHandle(g_setupProc);
@@ -817,7 +1130,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     g_inst = inst;
-    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_TAB_CLASSES};
     InitCommonControlsEx(&icc);
 
     WNDCLASSEXW wc{};
@@ -837,8 +1150,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // Fixed-size window (client 440 x 352).
-    RECT rc{0, 0, 440, 352};
+    // Fixed-size window (client 440 x 400).
+    RECT rc{0, 0, 440, 400};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     const int w = rc.right - rc.left;

@@ -8,6 +8,9 @@ struct Hotkey {
     UINT vk = 0;
 };
 
+// Parses strings like "CTRL+ALT+T", "F8", "SHIFT+F9"; returns `fallback` if invalid.
+Hotkey ParseHotkeyString(const std::wstring& text, const Hotkey& fallback);
+
 struct Config {
     std::wstring provider = L"local";
     std::wstring localEndpoint = L"http://127.0.0.1:8765/translate";
