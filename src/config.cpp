@@ -96,7 +96,7 @@ Config Config::Load(const std::wstring& path) {
     c.deeplTarget = GetStr(p, L"deepl", L"target_lang", c.deeplTarget.c_str());
 
     c.monitorIndex = GetInt(p, L"capture", L"monitor", c.monitorIndex);
-    c.scanIntervalMs = std::max(50, GetInt(p, L"capture", L"scan_interval_ms", c.scanIntervalMs));
+    c.scanIntervalMs = std::clamp(GetInt(p, L"capture", L"scan_interval_ms", c.scanIntervalMs), 50, 2000);
     c.changeThresholdPct = _wtof(GetStr(p, L"capture", L"change_threshold_pct", L"0.1").c_str());
     c.regionX = GetInt(p, L"capture", L"region_x", 0);
     c.regionY = GetInt(p, L"capture", L"region_y", 0);

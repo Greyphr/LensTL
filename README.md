@@ -105,7 +105,10 @@ hotkey).
 - **Background opacity** (0–100%, default 75%) — translucent black background behind the text.
 
 Settings are saved in `launcher.ini` next to the exe and passed to LensTL via
-`--auto-font=<0|1> --font-px=<px> --bg-opacity=<pct> --hk-toggle=... --hk-refresh=... --hk-quit=...`.
+`--auto-font=<0|1> --font-px=<px> --bg-opacity=<pct> --scan-ms=80 --hk-toggle=... --hk-refresh=... --hk-quit=...`.
+The launcher uses a fast 80 ms screen-check interval for low latency; `config.ini [capture] scan_interval_ms`
+(default 80) is used when starting `LensTL.exe` directly. The helper translates with greedy decoding
+(`LENSTL_BEAM_SIZE=1`) on up to 8 CPU threads (`LENSTL_THREADS`) for faster responses.
 They can also be set in `config.ini` under `[overlay]` (`auto_font_size`, `font_px`, `min_font_px`, `max_font_px`,
 `padding_px`, `bg_opacity`).
 
@@ -174,6 +177,8 @@ Key design points:
 - Translation boxes are measured before drawing: the font shrinks to fit the original box, otherwise the box widens
   (and wraps if needed) and is clamped on-screen — English text is never clipped.
 - A box is removed the moment the pixels under it change, before OCR/translation finish.
+- The scan loop paces adaptively: it waits only for whatever is left of the scan interval after OCR/translation
+  finish, so a slow frame doesn't add a fixed delay before the next scan.
 - In app-target mode the capture area and overlay follow the selected window's client area; translations are only
   captured/shown while that app is in the foreground.
 
@@ -185,8 +190,9 @@ Key design points:
   game), but it is weaker than DeepL on long, idiomatic or context-heavy dialogue and will mangle names and game
   terms. The helper translates sentence by sentence for better results. Swapping in a bigger model (e.g. an LLM)
   would improve quality at the cost of speed and GPU load.
-- **Latency:** OCR and the translation call run on one worker thread. Splitting translation onto its own thread
-  would let the next scan start while a request is in flight.
+- **Latency:** OCR and the translation call run on one worker thread (typically ~0.3–0.6 s end-to-end after a
+  screen change, depending on how much text is on screen). Splitting translation onto its own thread would let the
+  next scan start while a request is in flight.
 - **OCR quality:** Windows OCR works best on clean, horizontal text. Small or stylised fonts may be missed or
   misread (e.g. 开 → 分), and coloured backgrounds can reduce accuracy.
 - **Vertical Chinese text** and text over busy animated backgrounds will be unreliable.

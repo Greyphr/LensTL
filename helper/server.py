@@ -11,7 +11,8 @@ the DeepL API uses, so no API key or internet connection is needed.
 Environment variables (all optional):
   LENSTL_PORT       default 8765
   LENSTL_DEVICE     "cpu" (default, keeps the GPU free for the game) or "cuda"
-  LENSTL_THREADS    CPU threads used for translation, default 4
+  LENSTL_THREADS    CPU threads used for translation, default min(8, cpu_count)
+  LENSTL_BEAM_SIZE  beam size, default 1 (fast greedy decoding; 2 = slightly better, slower)
 """
 import json
 import os
@@ -30,7 +31,8 @@ TOKENIZER_DIR = os.path.join(HERE, "tokenizer")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("LENSTL_PORT", "8765"))
 DEVICE = os.environ.get("LENSTL_DEVICE", "cpu").lower()
-THREADS = int(os.environ.get("LENSTL_THREADS", "4"))
+THREADS = int(os.environ.get("LENSTL_THREADS", str(min(8, os.cpu_count() or 4))))
+BEAM_SIZE = int(os.environ.get("LENSTL_BEAM_SIZE", "1"))
 COMPUTE_TYPE = "int8_float16" if DEVICE == "cuda" else "int8"
 
 # Marian models were trained on single sentences, so we translate sentence by sentence.
@@ -55,7 +57,7 @@ def split_sentences(text):
 
 def run_model(sentences):
     sources = [tokenizer.convert_ids_to_tokens(tokenizer.encode(s)) for s in sentences]
-    results = translator.translate_batch(sources, beam_size=2)
+    results = translator.translate_batch(sources, beam_size=BEAM_SIZE)
     out = []
     for r in results:
         ids = tokenizer.convert_tokens_to_ids(r.hypotheses[0])

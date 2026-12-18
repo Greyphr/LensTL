@@ -180,9 +180,18 @@ void Pipeline::Run() {
     std::vector<uint8_t> lastGrid;
     bool targetActive = false;
 
+    // Adaptive scan pacing: wait only for whatever is left of scanIntervalMs after the previous
+    // iteration's work (OCR/translation), so slow frames don't add an extra fixed delay.
+    auto nextScan = std::chrono::steady_clock::now();
     while (!stop_) {
-        WaitFor(cfg_.scanIntervalMs);
+        const auto now = std::chrono::steady_clock::now();
+        if (nextScan > now) {
+            const int waitMs =
+                static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(nextScan - now).count());
+            if (waitMs > 0) WaitFor(waitMs);
+        }
         if (stop_) break;
+        nextScan = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg_.scanIntervalMs);
 
         if (targetHwnd_) {
             RECT base{}, area{};
@@ -261,9 +270,13 @@ void Pipeline::Run() {
         if (!force && !pruned && changedPct < cfg_.changeThresholdPct) continue;
         lastGrid = std::move(grid);
 
+        const auto ocrStart = std::chrono::steady_clock::now();
         std::vector<OcrLine> lines = ocr_.Read(frame);
+        const auto ocrMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now() - ocrStart)
+                               .count();
         if (!lines.empty()) {
-            std::wstring log = L"OCR raw (" + std::to_wstring(lines.size()) + L"):";
+            std::wstring log = L"OCR raw (" + std::to_wstring(lines.size()) + L", " + std::to_wstring(ocrMs) + L" ms):";
             for (const auto& l : lines) log += L" [" + l.text + L" " + RectText(l.rect) + L"]";
             DebugLog(log);
         }
@@ -285,6 +298,7 @@ void Pipeline::Run() {
 
         std::vector<std::wstring> translated;
         std::wstring err;
+        const auto trStart = std::chrono::steady_clock::now();
         if (!translator_.Translate(sources, translated, err)) {
             DebugLog(L"Translate FAILED: " + err);
             overlay_.SetStatus(L"Translator: " + err);
@@ -292,9 +306,12 @@ void Pipeline::Run() {
             WaitFor(ERROR_BACKOFF_MS);
             continue;
         }
+        const auto trMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - trStart)
+                              .count();
         overlay_.SetStatus(L"");
         {
-            std::wstring log = L"Translated:";
+            std::wstring log = L"Translated (" + std::to_wstring(trMs) + L" ms):";
             for (size_t i = 0; i < blocks.size(); ++i) log += L" [" + blocks[i].source + L" => " + translated[i] + L"]";
             DebugLog(log);
         }

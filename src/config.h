@@ -20,7 +20,7 @@ struct Config {
     std::wstring deeplTarget = L"EN-US";
 
     int monitorIndex = 0;
-    int scanIntervalMs = 300;
+    int scanIntervalMs = 80;
     double changeThresholdPct = 0.1;
     int regionX = 0, regionY = 0, regionW = 0, regionH = 0;
 

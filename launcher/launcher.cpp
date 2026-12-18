@@ -672,6 +672,7 @@ void DoLaunchLensTL() {
     cmd += L" --auto-font=" + std::wstring(g_autoFont ? L"1" : L"0");
     cmd += L" --font-px=" + std::to_wstring(g_fontPx);
     cmd += L" --bg-opacity=" + std::to_wstring(g_bgOpacity);
+    cmd += L" --scan-ms=80";
     cmd += L" --hk-toggle=" + g_hkToggle;
     cmd += L" --hk-refresh=" + g_hkRefresh;
     cmd += L" --hk-quit=" + g_hkQuit;
