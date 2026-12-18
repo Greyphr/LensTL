@@ -19,9 +19,9 @@
 
 namespace {
 
-constexpr int kHotkeyToggle = 1;
-constexpr int kHotkeyRefresh = 2;
-constexpr int kHotkeyQuit = 3;
+constexpr int HOTKEY_TOGGLE = 1;
+constexpr int HOTKEY_REFRESH = 2;
+constexpr int HOTKEY_QUIT = 3;
 
 struct MonitorInfoEntry {
     bool primary;
@@ -30,22 +30,20 @@ struct MonitorInfoEntry {
 
 BOOL CALLBACK MonitorEnumProc(HMONITOR mon, HDC, LPRECT, LPARAM lp) {
     auto* list = reinterpret_cast<std::vector<MonitorInfoEntry>*>(lp);
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
+    MONITORINFO mi{sizeof(mi)};
     if (GetMonitorInfoW(mon, &mi)) {
         list->push_back({(mi.dwFlags & MONITORINFOF_PRIMARY) != 0, mi.rcMonitor});
     }
     return TRUE;
 }
 
-// Index 0 = primary monitor, then the others in enumeration order.
 bool GetMonitorRect(int index, RECT& out) {
     std::vector<MonitorInfoEntry> mons;
     EnumDisplayMonitors(nullptr, nullptr, MonitorEnumProc, reinterpret_cast<LPARAM>(&mons));
     if (mons.empty()) return false;
     std::stable_partition(mons.begin(), mons.end(), [](const MonitorInfoEntry& m) { return m.primary; });
-    if (index < 0 || index >= static_cast<int>(mons.size())) return false;
-    out = mons[static_cast<size_t>(index)].rect;
+    if (index < 0 || index >= (int)mons.size()) return false;
+    out = mons[index].rect;
     return true;
 }
 
@@ -53,11 +51,6 @@ void Fail(const std::wstring& msg) {
     MessageBoxW(nullptr, msg.c_str(), L"LensTL", MB_OK | MB_ICONERROR);
 }
 
-// Optional command line (passed by the launcher; overrides config.ini):
-//   --target-hwnd=<decimal hwnd>   follow one application window instead of the whole monitor
-//   --auto-font=0|1                auto-fit font to the text box, or fixed size
-//   --font-px=<6..96>              fixed font size in pixels
-//   --bg-opacity=<0..100>          opacity of the black background box in percent
 struct LaunchArgs {
     HWND target = nullptr;
     int autoFont = -1;
@@ -69,7 +62,7 @@ bool ParseIntArg(const std::wstring& arg, const std::wstring& prefix, int& out) 
     if (arg.rfind(prefix, 0) != 0) return false;
     const wchar_t* s = arg.c_str() + prefix.size();
     wchar_t* end = nullptr;
-    const long v = wcstol(s, &end, 10);
+    long v = wcstol(s, &end, 10);
     if (end == s) return false;
     out = static_cast<int>(v);
     return true;
@@ -80,12 +73,13 @@ LaunchArgs ParseLaunchArgs() {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return out;
+
     const std::wstring targetPrefix = L"--target-hwnd=";
     for (int i = 1; i < argc; ++i) {
-        const std::wstring a = argv[i];
+        const std::wstring& a = argv[i];
         if (a.rfind(targetPrefix, 0) == 0) {
             wchar_t* end = nullptr;
-            const unsigned long long v = wcstoull(a.c_str() + targetPrefix.size(), &end, 10);
+            unsigned long long v = wcstoull(a.c_str() + targetPrefix.size(), &end, 10);
             if (end != a.c_str() + targetPrefix.size() && v != 0) {
                 out.target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(v));
             }
@@ -168,12 +162,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::wstring hotkeyProblems;
     auto reg = [&](int id, const Hotkey& hk, const wchar_t* name) {
         if (!RegisterHotKey(nullptr, id, hk.mods, hk.vk)) {
-            hotkeyProblems += std::wstring(L"  - ") + name + L"\n";
+            hotkeyProblems += L"  - " + std::wstring(name) + L"\n";
         }
     };
-    reg(kHotkeyToggle, cfg.hkToggle, L"toggle");
-    reg(kHotkeyRefresh, cfg.hkRefresh, L"refresh");
-    reg(kHotkeyQuit, cfg.hkQuit, L"quit");
+    reg(HOTKEY_TOGGLE, cfg.hkToggle, L"toggle");
+    reg(HOTKEY_REFRESH, cfg.hkRefresh, L"refresh");
+    reg(HOTKEY_QUIT, cfg.hkQuit, L"quit");
     if (!hotkeyProblems.empty()) {
         MessageBoxW(nullptr,
                     (L"These hotkeys could not be registered (already used by another app?):\n" +
@@ -187,9 +181,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_HOTKEY) {
             switch (msg.wParam) {
-                case kHotkeyToggle:  pipeline.ToggleEnabled(); break;
-                case kHotkeyRefresh: pipeline.ForceRefresh();  break;
-                case kHotkeyQuit:    PostQuitMessage(0);       break;
+                case HOTKEY_TOGGLE:  pipeline.ToggleEnabled(); break;
+                case HOTKEY_REFRESH: pipeline.ForceRefresh();  break;
+                case HOTKEY_QUIT:    PostQuitMessage(0);       break;
                 default: break;
             }
             continue;
@@ -199,8 +193,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     pipeline.Stop();
-    UnregisterHotKey(nullptr, kHotkeyToggle);
-    UnregisterHotKey(nullptr, kHotkeyRefresh);
-    UnregisterHotKey(nullptr, kHotkeyQuit);
+    UnregisterHotKey(nullptr, HOTKEY_TOGGLE);
+    UnregisterHotKey(nullptr, HOTKEY_REFRESH);
+    UnregisterHotKey(nullptr, HOTKEY_QUIT);
     return 0;
 }

@@ -12,9 +12,7 @@ using namespace winrt::Windows::Storage::Streams;
 
 namespace {
 
-// A gap between two OCR "words" wider than this many text-heights starts a new segment.
-// This stops side-by-side menu items from being merged into one sentence. Tune if needed.
-constexpr float kSegmentGapFactor = 1.5f;
+constexpr float SEGMENT_GAP_FACTOR = 1.5f;
 
 bool IsAsciiAlnum(wchar_t c) {
     return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
@@ -78,7 +76,7 @@ std::vector<::OcrLine> OcrReader::Read(const Frame& f) {
                 std::wstring t = word.Text().c_str();
                 if (t.empty()) continue;
 
-                const bool split = has && (b.X - prevRight) > kSegmentGapFactor * std::max(prevH, b.Height);
+                const bool split = has && (b.X - prevRight) > SEGMENT_GAP_FACTOR * std::max(prevH, b.Height);
                 if (split) {
                     out.push_back(cur);
                     cur = ::OcrLine{};

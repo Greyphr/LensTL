@@ -24,10 +24,9 @@ std::wstring GetStr(const wchar_t* path, const wchar_t* section, const wchar_t* 
 }
 
 int GetInt(const wchar_t* path, const wchar_t* section, const wchar_t* key, int def) {
-    return static_cast<int>(GetPrivateProfileIntW(section, key, def, path));
+    return GetPrivateProfileIntW(section, key, def, path);
 }
 
-// "CTRL+ALT+T", "F8", "SHIFT+F9" ...
 Hotkey ParseHotkey(const std::wstring& text, const Hotkey& fallback) {
     std::vector<std::wstring> tokens;
     std::wstring tok;
@@ -40,24 +39,18 @@ Hotkey ParseHotkey(const std::wstring& text, const Hotkey& fallback) {
         }
     }
 
-    Hotkey hk;
-    hk.mods = MOD_NOREPEAT;
+    Hotkey hk{MOD_NOREPEAT, 0};
     for (const auto& t : tokens) {
-        if (t == L"CTRL" || t == L"CONTROL") {
-            hk.mods |= MOD_CONTROL;
-        } else if (t == L"ALT") {
-            hk.mods |= MOD_ALT;
-        } else if (t == L"SHIFT") {
-            hk.mods |= MOD_SHIFT;
-        } else if (t == L"WIN") {
-            hk.mods |= MOD_WIN;
-        } else if (t.size() >= 2 && t[0] == L'F' &&
-                   std::all_of(t.begin() + 1, t.end(), [](wchar_t c) { return iswdigit(c) != 0; })) {
+        if (t == L"CTRL" || t == L"CONTROL") hk.mods |= MOD_CONTROL;
+        else if (t == L"ALT") hk.mods |= MOD_ALT;
+        else if (t == L"SHIFT") hk.mods |= MOD_SHIFT;
+        else if (t == L"WIN") hk.mods |= MOD_WIN;
+        else if (t.size() >= 2 && t[0] == L'F' && std::all_of(t.begin() + 1, t.end(), ::iswdigit)) {
             int n = _wtoi(t.c_str() + 1);
             if (n < 1 || n > 24) return fallback;
-            hk.vk = static_cast<UINT>(VK_F1 + n - 1);
+            hk.vk = VK_F1 + n - 1;
         } else if (t.size() == 1 && iswalnum(t[0])) {
-            hk.vk = static_cast<UINT>(t[0]);
+            hk.vk = t[0];
         } else {
             return fallback;
         }
@@ -69,7 +62,6 @@ Hotkey ParseHotkey(const std::wstring& text, const Hotkey& fallback) {
 
 std::wstring Config::Endpoint() const {
     if (provider == L"deepl") {
-        // Free-tier keys end with ":fx" and use a different host.
         return EndsWith(deeplKey, L":fx") ? L"https://api-free.deepl.com/v2/translate"
                                           : L"https://api.deepl.com/v2/translate";
     }

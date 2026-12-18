@@ -4,7 +4,6 @@
 
 #include "types.h"
 
-// Grayscale samples of a region, taking every `step`-th pixel.
 inline std::vector<uint8_t> SampleRegion(const Frame& f, RECT r, int step) {
     std::vector<uint8_t> s;
     r.left = std::max<LONG>(r.left, 0);
@@ -18,21 +17,20 @@ inline std::vector<uint8_t> SampleRegion(const Frame& f, RECT r, int step) {
     for (LONG y = r.top; y < r.bottom; y += step) {
         const uint8_t* row = f.bgra.data() + static_cast<size_t>(y) * f.width * 4;
         for (LONG x = r.left; x < r.right; x += step) {
-            const uint8_t* p = row + static_cast<size_t>(x) * 4;  // B, G, R, A
+            const uint8_t* p = row + static_cast<size_t>(x) * 4;
             s.push_back(static_cast<uint8_t>((p[0] * 29 + p[1] * 150 + p[2] * 77) >> 8));
         }
     }
     return s;
 }
 
-// Fraction (0..1) of samples whose brightness differs by more than `tol`.
 inline double SigDiff(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int tol = 40) {
     if (a.empty() || a.size() != b.size()) return 1.0;
     size_t changed = 0;
     for (size_t i = 0; i < a.size(); ++i) {
         if (std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])) > tol) ++changed;
     }
-    return static_cast<double>(changed) / static_cast<double>(a.size());
+    return static_cast<double>(changed) / a.size();
 }
 
 inline bool IsCjk(wchar_t c) {
@@ -41,6 +39,6 @@ inline bool IsCjk(wchar_t c) {
 
 inline int CountCjk(const std::wstring& s) {
     int n = 0;
-    for (wchar_t c : s) n += IsCjk(c) ? 1 : 0;
+    for (wchar_t c : s) n += IsCjk(c);
     return n;
 }

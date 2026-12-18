@@ -7,10 +7,10 @@
 #endif
 
 namespace {
-constexpr wchar_t kClassName[] = L"LensTLOverlay";
-constexpr UINT kRefreshMsg = WM_APP + 1;
-constexpr UINT kBoundsMsg = WM_APP + 2;
-constexpr UINT_PTR kTopmostTimer = 1;
+constexpr wchar_t CLASS_NAME[] = L"LensTLOverlay";
+constexpr UINT REFRESH_MSG = WM_APP + 1;
+constexpr UINT BOUNDS_MSG = WM_APP + 2;
+constexpr UINT_PTR TOPMOST_TIMER = 1;
 }  // namespace
 
 Overlay::~Overlay() {
@@ -26,13 +26,13 @@ bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg, HICON i
     wc.hInstance = inst;
     wc.hIcon = icon;
     wc.hIconSm = icon;
-    wc.lpszClassName = kClassName;
+    wc.lpszClassName = CLASS_NAME;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     if (!RegisterClassExW(&wc)) return false;
 
     hwnd_ = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        kClassName, L"LensTL Overlay", WS_POPUP,
+        CLASS_NAME, L"LensTL Overlay", WS_POPUP,
         mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top,
         nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
@@ -42,12 +42,10 @@ bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg, HICON i
         SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
     }
 
-    // The window is painted with per-pixel alpha (UpdateLayeredWindow in Paint), so the black
-    // boxes can be translucent and the rest of the window fully transparent.
     excluded_ = SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE) != FALSE;
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    SetTimer(hwnd_, kTopmostTimer, 1000, nullptr);  // keep ourselves above the game
+    SetTimer(hwnd_, TOPMOST_TIMER, 1000, nullptr);
     return true;
 }
 
@@ -57,7 +55,7 @@ void Overlay::SetBlocks(std::vector<TextBlock> blocks, POINT origin) {
         blocks_ = std::move(blocks);
         origin_ = origin;
     }
-    if (hwnd_) PostMessageW(hwnd_, kRefreshMsg, 0, 0);
+    if (hwnd_) PostMessageW(hwnd_, REFRESH_MSG, 0, 0);
 }
 
 void Overlay::SetStatus(const std::wstring& status) {
@@ -66,7 +64,7 @@ void Overlay::SetStatus(const std::wstring& status) {
         if (status_ == status) return;
         status_ = status;
     }
-    if (hwnd_) PostMessageW(hwnd_, kRefreshMsg, 0, 0);
+    if (hwnd_) PostMessageW(hwnd_, REFRESH_MSG, 0, 0);
 }
 
 void Overlay::SetBounds(const RECT& screenRect) {
@@ -76,7 +74,7 @@ void Overlay::SetBounds(const RECT& screenRect) {
         pendingBounds_ = screenRect;
         hasPendingBounds_ = true;
     }
-    if (hwnd_) PostMessageW(hwnd_, kBoundsMsg, 0, 0);
+    if (hwnd_) PostMessageW(hwnd_, BOUNDS_MSG, 0, 0);
 }
 
 LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -96,10 +94,10 @@ LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return HTTRANSPARENT;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
-        case kRefreshMsg:
+        case REFRESH_MSG:
             InvalidateRect(h, nullptr, FALSE);
             return 0;
-        case kBoundsMsg:
+        case BOUNDS_MSG:
             if (self) {
                 RECT r{};
                 bool has = false;
@@ -117,7 +115,7 @@ LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case WM_TIMER:
-            if (w == kTopmostTimer) {
+            if (w == TOPMOST_TIMER) {
                 SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             return 0;
@@ -143,13 +141,12 @@ void Overlay::Paint(HWND hwnd) {
 
     RECT client;
     GetClientRect(hwnd, &client);
-    const int W = client.right, H = client.bottom;
+    int W = client.right, H = client.bottom;
     if (W <= 0 || H <= 0) {
         EndPaint(hwnd, &ps);
         return;
     }
 
-    // Snapshot shared state.
     std::vector<TextBlock> blocks;
     POINT origin;
     std::wstring status;
@@ -160,12 +157,10 @@ void Overlay::Paint(HWND hwnd) {
         status = status_;
     }
 
-    // 32-bpp top-down DIB. We draw the boxes/text on pure black (white text = luminance gives
-    // the text coverage), then bake per-pixel alpha in place and hand it to UpdateLayeredWindow.
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = W;
-    bi.bmiHeader.biHeight = -H;  // top-down
+    bi.bmiHeader.biHeight = -H;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
@@ -185,21 +180,19 @@ void Overlay::Paint(HWND hwnd) {
     HGDIOBJ stockFont = GetCurrentObject(mem, OBJ_FONT);
 
     RECT full{0, 0, W, H};
-    HBRUSH black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    FillRect(mem, &full, black);
+    FillRect(mem, &full, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
     SetBkMode(mem, TRANSPARENT);
     SetTextColor(mem, RGB(255, 255, 255));
 
-    // mask = pixels covered by a translation box / status box (where the translucent black goes).
     std::vector<uint8_t> mask(static_cast<size_t>(W) * H, 0);
     auto markBox = [&](const RECT& b) {
-        const int l = std::clamp<int>(b.left, 0, W);
-        const int t = std::clamp<int>(b.top, 0, H);
-        const int r = std::clamp<int>(b.right, 0, W);
-        const int bo = std::clamp<int>(b.bottom, 0, H);
+        int l = std::clamp<int>(b.left, 0, W);
+        int t = std::clamp<int>(b.top, 0, H);
+        int r = std::clamp<int>(b.right, 0, W);
+        int bo = std::clamp<int>(b.bottom, 0, H);
         if (r <= l) return;
         for (int y = t; y < bo; ++y) {
-            std::fill_n(&mask[static_cast<size_t>(y) * W + l], r - l, static_cast<uint8_t>(1));
+            std::fill_n(&mask[static_cast<size_t>(y) * W + l], r - l, 1);
         }
     };
 
@@ -209,63 +202,115 @@ void Overlay::Paint(HWND hwnd) {
                            DEFAULT_PITCH | FF_DONTCARE, cfg_.fontName.c_str());
     };
 
+    // Natural single-line size of `text` at font size `px`.
+    auto measureNatural = [&](const std::wstring& text, int px) -> SIZE {
+        HFONT f = makeFont(px);
+        HGDIOBJ old = SelectObject(mem, f);
+        RECT c{0, 0, 0, 0};
+        DrawTextW(mem, text.c_str(), -1, &c, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mem, old);
+        DeleteObject(f);
+        return SIZE{c.right - c.left, c.bottom - c.top};
+    };
+    // Height of `text` at font size `px` when wrapped to `wrapW` pixels.
+    auto measureWrapped = [&](const std::wstring& text, int px, int wrapW) -> int {
+        HFONT f = makeFont(px);
+        HGDIOBJ old = SelectObject(mem, f);
+        RECT c{0, 0, wrapW, 0};
+        DrawTextW(mem, text.c_str(), -1, &c, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(mem, old);
+        DeleteObject(f);
+        return c.bottom - c.top;
+    };
+
+    const int maxBoxW = std::max<int>(1, W - 16);  // expanded boxes stay inside the overlay
+
     for (const auto& b : blocks) {
         if (b.translated.empty()) continue;
 
         RECT box = b.rect;
         OffsetRect(&box, origin.x, origin.y);
         InflateRect(&box, cfg_.paddingPx, cfg_.paddingPx);
-        const int boxW = std::max<int>(1, box.right - box.left);
-        const int boxH = box.bottom - box.top;
+        const int origW = std::max<int>(1, box.right - box.left);
+        const int origH = std::max<int>(1, box.bottom - box.top);
 
-        HFONT font = nullptr;
-        int textH = 0;
+        // Choose a font size and box size so the WHOLE translation is visible (English text is
+        // usually wider than the original Chinese, so the box may need to grow or the font shrink).
+        int fontPx = cfg_.autoFontSize ? cfg_.minFontPx : std::clamp<int>(cfg_.fontPx, 6, 96);
+        int finalW = origW;
+        int textH = origH;
+
         if (cfg_.autoFontSize) {
-            // Auto size: largest font that fits the original box; if even the smallest
-            // overflows, grow the box downward.
+            bool found = false;
+            // 1) Largest font that fits the original box on a single line.
             for (int px = cfg_.maxFontPx; px >= cfg_.minFontPx; --px) {
-                font = makeFont(px);
-                SelectObject(mem, font);
-                RECT calc{0, 0, boxW, 0};
-                DrawTextW(mem, b.translated.c_str(), -1, &calc,
-                          DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
-                textH = calc.bottom - calc.top;
-                if (textH <= boxH || px == cfg_.minFontPx) break;
-                SelectObject(mem, stockFont);
-                DeleteObject(font);
-                font = nullptr;
+                SIZE nat = measureNatural(b.translated, px);
+                if (nat.cx <= origW && nat.cy <= origH) {
+                    fontPx = px;
+                    finalW = origW;
+                    textH = nat.cy;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                // 2) Grow the box horizontally (up to ~1/3 of the overlay width). Use at most the
+                //    normal font size (fontPx) so tiny original labels don't get a huge box.
+                const int limitW = std::min<int>(maxBoxW, std::max<int>(origW, W / 3));
+                const int expandMaxPx = std::clamp<int>(cfg_.fontPx, cfg_.minFontPx, cfg_.maxFontPx);
+                for (int px = expandMaxPx; px >= cfg_.minFontPx; --px) {
+                    SIZE nat = measureNatural(b.translated, px);
+                    if (nat.cx <= limitW) {
+                        fontPx = px;
+                        finalW = std::min<int>(maxBoxW, std::max<int>(origW, nat.cx + 2));
+                        textH = nat.cy;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    // 3) Smallest font, wrapped inside the widened box.
+                    fontPx = cfg_.minFontPx;
+                    finalW = limitW;
+                    textH = measureWrapped(b.translated, fontPx, finalW);
+                }
             }
         } else {
-            // Manual size: use the fixed font size; the box grows if the text needs more room.
-            const int px = std::clamp(cfg_.fontPx, 6, 96);
-            font = makeFont(px);
-            SelectObject(mem, font);
-            RECT calc{0, 0, boxW, 0};
-            DrawTextW(mem, b.translated.c_str(), -1, &calc,
-                      DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
-            textH = calc.bottom - calc.top;
+            SIZE nat = measureNatural(b.translated, fontPx);
+            if (nat.cx <= origW) {
+                finalW = origW;
+                textH = nat.cy;
+            } else if (nat.cx + 2 <= maxBoxW) {
+                finalW = nat.cx + 2;
+                textH = nat.cy;
+            } else {
+                finalW = maxBoxW;
+                textH = measureWrapped(b.translated, fontPx, finalW);
+            }
         }
 
-        if (textH > boxH) box.bottom = box.top + textH;
-        if (box.bottom > H) {  // keep on screen
-            const int d = box.bottom - H;
-            box.top -= d;
-            box.bottom -= d;
-        }
-        const int finalH = box.bottom - box.top;
+        int finalH = std::max<int>(origH, textH);
+        finalW = std::min<int>(finalW, W);
+        finalH = std::min<int>(finalH, H);
 
-        markBox(box);
+        // Keep the box centered on the original OCR area, clamped inside the overlay.
+        const int cx = box.left + origW / 2;
+        const int cy = box.top + origH / 2;
+        const int left = std::clamp<int>(cx - finalW / 2, 0, std::max<int>(0, W - finalW));
+        const int top = std::clamp<int>(cy - finalH / 2, 0, std::max<int>(0, H - finalH));
+        RECT drawBox{left, top, left + finalW, top + finalH};
+        markBox(drawBox);
 
-        RECT tr = box;
+        HFONT font = makeFont(fontPx);
+        SelectObject(mem, font);
+        RECT tr = drawBox;
         tr.top += (finalH - textH) / 2;
         tr.bottom = tr.top + textH;
         DrawTextW(mem, b.translated.c_str(), -1, &tr, DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
-
         SelectObject(mem, stockFont);
-        if (font) DeleteObject(font);
+        DeleteObject(font);
     }
 
-    // Small status/error line in the top-left corner.
     if (!status.empty()) {
         HFONT sf = makeFont(16);
         SelectObject(mem, sf);
@@ -281,22 +326,18 @@ void Overlay::Paint(HWND hwnd) {
         DeleteObject(sf);
     }
 
-    // Bake premultiplied per-pixel alpha:
-    //   outside boxes -> alpha 0 (transparent, clicks pass through anyway)
-    //   inside boxes  -> black at bgOpacity, blended with white/red antialiased text on top.
-    const int boxAlpha = (std::clamp(cfg_.bgOpacityPct, 0, 100) * 255 + 50) / 100;
+    int boxAlpha = (std::clamp(cfg_.bgOpacityPct, 0, 100) * 255 + 50) / 100;
     uint8_t* px = static_cast<uint8_t*>(bits);
-    const size_t n = static_cast<size_t>(W) * H;
+    size_t n = static_cast<size_t>(W) * H;
     for (size_t i = 0; i < n; ++i) {
-        uint8_t* p = px + i * 4;  // B, G, R, A
+        uint8_t* p = px + i * 4;
         if (!mask[i]) {
             p[0] = p[1] = p[2] = p[3] = 0;
             continue;
         }
-        const unsigned m = std::max({p[0], p[1], p[2]});
-        unsigned a = static_cast<unsigned>(boxAlpha) + ((255u - static_cast<unsigned>(boxAlpha)) * m) / 255u;
-        p[3] = static_cast<uint8_t>(std::min<unsigned>(a, 255u));
-        // RGB stays as drawn on black = already premultiplied (color * coverage).
+        unsigned m = std::max({p[0], p[1], p[2]});
+        unsigned a = static_cast<unsigned>(boxAlpha) + ((255u - boxAlpha) * m) / 255u;
+        p[3] = static_cast<uint8_t>(std::min(a, 255u));
     }
 
     RECT wr{};

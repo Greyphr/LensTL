@@ -25,7 +25,7 @@ bool ScreenCapture::Init(const RECT& screenArea) {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = w_;
-    bi.bmiHeader.biHeight = -h_;  // negative = top-down rows
+    bi.bmiHeader.biHeight = -h_;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;

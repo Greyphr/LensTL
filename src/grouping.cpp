@@ -5,7 +5,7 @@
 namespace {
 struct Acc {
     TextBlock block;
-    int lastLineHeight = 1;
+    int lastHeight = 1;
 };
 }  // namespace
 
@@ -17,21 +17,21 @@ std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines) {
 
     std::vector<Acc> accs;
     for (const auto& ln : lines) {
-        const int h = std::max<int>(1, ln.rect.bottom - ln.rect.top);
-        const int w = ln.rect.right - ln.rect.left;
+        int h = std::max<int>(1, ln.rect.bottom - ln.rect.top);
+        int w = ln.rect.right - ln.rect.left;
 
         Acc* target = nullptr;
         for (auto it = accs.rbegin(); it != accs.rend(); ++it) {
             Acc& a = *it;
-            const double ratio = static_cast<double>(h) / std::max(1, a.lastLineHeight);
-            const int gap = ln.rect.top - a.block.rect.bottom;
-            const int overlap = std::min(ln.rect.right, a.block.rect.right) -
-                                std::max(ln.rect.left, a.block.rect.left);
-            const int minW = std::min(w, static_cast<int>(a.block.rect.right - a.block.rect.left));
+            double ratio = static_cast<double>(h) / std::max(1, a.lastHeight);
+            int gap = ln.rect.top - a.block.rect.bottom;
+            int overlap = std::min<int>(ln.rect.right, a.block.rect.right) -
+                          std::max<int>(ln.rect.left, a.block.rect.left);
+            int minW = std::min<int>(w, a.block.rect.right - a.block.rect.left);
 
-            const bool similarHeight = ratio >= 0.7 && ratio <= 1.4;
-            const bool stacked = gap >= -h / 3 && gap <= static_cast<int>(h * 0.8);
-            const bool alignedEnough = overlap > 0 && overlap >= static_cast<int>(0.25 * minW);
+            bool similarHeight = ratio >= 0.7 && ratio <= 1.4;
+            bool stacked = gap >= -h / 3 && gap <= h * 0.8;
+            bool alignedEnough = overlap > 0 && overlap >= minW / 4;
             if (similarHeight && stacked && alignedEnough) {
                 target = &a;
                 break;
@@ -40,13 +40,13 @@ std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines) {
 
         if (target) {
             UnionRect(&target->block.rect, &target->block.rect, &ln.rect);
-            target->block.source += ln.text;  // Chinese: no separator needed
-            target->lastLineHeight = h;
+            target->block.source += ln.text;
+            target->lastHeight = h;
         } else {
             Acc a;
             a.block.rect = ln.rect;
             a.block.source = ln.text;
-            a.lastLineHeight = h;
+            a.lastHeight = h;
             accs.push_back(std::move(a));
         }
     }

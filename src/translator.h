@@ -9,18 +9,11 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Web.Http.h>
 
-// HTTP translation client. Talks to either:
-//   - the local offline helper (helper/server.py), or
-//   - the DeepL REST API.
-// Both use the same JSON shape ({"text":[...]} -> {"translations":[{"text":...}]}),
-// so one class serves both. Results are cached so the same text is never sent twice.
 class Translator {
 public:
-    // `apiKey` empty = local helper (no Authorization header is sent).
     Translator(const std::wstring& endpoint, const std::wstring& apiKey,
                const std::wstring& sourceLang, const std::wstring& targetLang);
 
-    // `out` gets one translation per input, same order. Returns false and fills `err` on failure.
     bool Translate(const std::vector<std::wstring>& in, std::vector<std::wstring>& out, std::wstring& err);
 
 private:

@@ -14,30 +14,29 @@
 
 namespace {
 
-// Diagnostic log: LensTL_debug.log next to the exe. Truncated at every Run start, capped at ~4 MB.
-// Set the environment variable LENSTL_DEBUG_LOG=0 to disable it.
 void DebugLog(const std::wstring& msg, bool truncate = false) {
-    static const bool enabled = []() {
-        wchar_t buf[8] = {};
-        if (GetEnvironmentVariableW(L"LENSTL_DEBUG_LOG", buf, 8) > 0 && buf[0] == L'0') return false;
-        return true;
+    static bool enabled = [] {
+        wchar_t buf[8]{};
+        return !(GetEnvironmentVariableW(L"LENSTL_DEBUG_LOG", buf, 8) > 0 && buf[0] == L'0');
     }();
     if (!enabled) return;
-    wchar_t exe[MAX_PATH] = {};
+
+    wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring p(exe);
-    const size_t slash = p.find_last_of(L"\\/");
-    p = (slash == std::wstring::npos ? L"." : p.substr(0, slash + 1)) + L"LensTL_debug.log";
+    std::wstring path(exe);
+    auto slash = path.find_last_of(L"\\/");
+    path = (slash == std::wstring::npos ? L"." : path.substr(0, slash + 1)) + L"LensTL_debug.log";
+
     if (!truncate) {
         WIN32_FILE_ATTRIBUTE_DATA fad{};
-        if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad)) {
-            const unsigned long long sz =
-                (static_cast<unsigned long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+            auto sz = (static_cast<unsigned long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
             if (sz > 4ull * 1024 * 1024) return;
         }
     }
+
     FILE* f = nullptr;
-    if (_wfopen_s(&f, p.c_str(), truncate ? L"w, ccs=UTF-8" : L"a, ccs=UTF-8") == 0 && f) {
+    if (_wfopen_s(&f, path.c_str(), truncate ? L"w, ccs=UTF-8" : L"a, ccs=UTF-8") == 0 && f) {
         fwprintf(f, L"%ls\n", msg.c_str());
         fclose(f);
     }
@@ -48,18 +47,16 @@ std::wstring RectText(const RECT& r) {
            std::to_wstring(r.right - r.left) + L"x" + std::to_wstring(r.bottom - r.top) + L")";
 }
 
-// A block's region counts as "changed" when more than this fraction of its samples moved.
-constexpr double kRegionChangedFraction = 0.15;
-// Pause after a DeepL/network error so we don't hammer the API.
-constexpr int kErrorBackoffMs = 3000;
+constexpr double REGION_CHANGED_THRESHOLD = 0.15;
+constexpr int ERROR_BACKOFF_MS = 3000;
 
 bool SameBlocks(const std::vector<TextBlock>& a, const std::vector<TextBlock>& b) {
     if (a.size() != b.size()) return false;
     for (const auto& x : a) {
         bool found = false;
         for (const auto& y : b) {
-            if (x.source == y.source && std::abs(x.rect.left - y.rect.left) < 8 &&
-                std::abs(x.rect.top - y.rect.top) < 8) {
+            if (x.source == y.source && abs(x.rect.left - y.rect.left) < 8 &&
+                abs(x.rect.top - y.rect.top) < 8) {
                 found = true;
                 break;
             }
@@ -73,32 +70,29 @@ bool SameRect(const RECT& a, const RECT& b) {
     return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
 }
 
-// base = full rectangle in screen coordinates; area = capture region after optional [capture] region_*.
-// origin = offset of the capture region inside the overlay window (which covers `base`).
 void ApplyRegion(const Config& cfg, const RECT& base, RECT& area, POINT& origin) {
-    const int mw = base.right - base.left;
-    const int mh = base.bottom - base.top;
+    int mw = base.right - base.left;
+    int mh = base.bottom - base.top;
     int rx = 0, ry = 0, rw = mw, rh = mh;
+
     if (cfg.regionW > 0 && cfg.regionH > 0) {
         rx = std::clamp(cfg.regionX, 0, mw - 1);
         ry = std::clamp(cfg.regionY, 0, mh - 1);
         rw = std::min(cfg.regionW, mw - rx);
         rh = std::min(cfg.regionH, mh - ry);
     }
-    origin = POINT{rx, ry};
-    area = RECT{base.left + rx, base.top + ry, base.left + rx + rw, base.top + ry + rh};
+    origin = {rx, ry};
+    area = {base.left + rx, base.top + ry, base.left + rx + rw, base.top + ry + rh};
 }
 
-// Client area of the followed application window, in screen coordinates.
 bool GetWindowArea(HWND target, const Config& cfg, RECT& base, RECT& area, POINT& origin) {
     if (!target || !IsWindow(target) || !IsWindowVisible(target) || IsIconic(target)) return false;
     RECT cr{};
     if (!GetClientRect(target, &cr)) return false;
-    POINT tl{cr.left, cr.top};
-    POINT br{cr.right, cr.bottom};
+    POINT tl{cr.left, cr.top}, br{cr.right, cr.bottom};
     if (!ClientToScreen(target, &tl) || !ClientToScreen(target, &br)) return false;
     if (br.x <= tl.x || br.y <= tl.y) return false;
-    base = RECT{tl.x, tl.y, br.x, br.y};
+    base = {tl.x, tl.y, br.x, br.y};
     ApplyRegion(cfg, base, area, origin);
     return area.right > area.left && area.bottom > area.top;
 }
@@ -106,11 +100,10 @@ bool GetWindowArea(HWND target, const Config& cfg, RECT& base, RECT& area, POINT
 bool IsTargetForeground(HWND target) {
     HWND fg = GetForegroundWindow();
     if (!fg) return false;
-    HWND targetRoot = GetAncestor(target, GA_ROOT);
-    if (!targetRoot) return false;
-    if (fg == targetRoot || GetAncestor(fg, GA_ROOT) == targetRoot) return true;
-    // Owned dialogs / popups of the target app count as the same app.
-    return GetAncestor(fg, GA_ROOTOWNER) == targetRoot;
+    HWND root = GetAncestor(target, GA_ROOT);
+    if (!root) return false;
+    if (fg == root || GetAncestor(fg, GA_ROOT) == root) return true;
+    return GetAncestor(fg, GA_ROOTOWNER) == root;
 }
 
 }  // namespace
@@ -183,8 +176,8 @@ void Pipeline::Run() {
              true);
 
     Frame frame;
-    std::vector<TextBlock> current;   // what the overlay is showing right now
-    std::vector<uint8_t> lastGrid;    // whole-frame thumbnail from the last OCR run
+    std::vector<TextBlock> current;
+    std::vector<uint8_t> lastGrid;
     bool targetActive = false;
 
     while (!stop_) {
@@ -192,9 +185,6 @@ void Pipeline::Run() {
         if (stop_) break;
 
         if (targetHwnd_) {
-            // Follow the selected application window: move the overlay/capture with it and only
-            // translate while it is the foreground app. When hidden/minimized/not in front,
-            // clear the overlay so the translation never appears over other apps.
             RECT base{}, area{};
             POINT origin{};
             if (!GetWindowArea(targetHwnd_, cfg_, base, area, origin)) {
@@ -209,8 +199,8 @@ void Pipeline::Run() {
                 continue;
             }
             if (!SameRect(base, targetBase_) || !SameRect(area, area_)) {
-                const bool baseChanged = !SameRect(base, targetBase_);
-                const bool areaChanged = !SameRect(area, area_);
+                bool baseChanged = !SameRect(base, targetBase_);
+                bool areaChanged = !SameRect(area, area_);
                 targetBase_ = base;
                 area_ = area;
                 origin_ = origin;
@@ -223,7 +213,7 @@ void Pipeline::Run() {
                     overlay_.SetStatus(L"");
                 }
             }
-            const bool active = IsTargetForeground(targetHwnd_);
+            bool active = IsTargetForeground(targetHwnd_);
             if (!active) {
                 if (targetActive) {
                     current.clear();
@@ -238,7 +228,7 @@ void Pipeline::Run() {
             if (!targetActive) {
                 targetActive = true;
                 lastGrid.clear();
-                force_ = true;  // scan right away when the user switches back to the app
+                force_ = true;
                 DebugLog(L"target active area=" + RectText(area_));
             }
         }
@@ -251,15 +241,13 @@ void Pipeline::Run() {
         }
 
         if (!captureOk) continue;
-        const bool force = force_.exchange(false);
+        bool force = force_.exchange(false);
         if (!capture.Grab(frame)) continue;
 
-        // 1) Page turned / text changed under an existing box? Remove that box immediately
-        //    so the old English never sits on top of new Chinese.
         bool pruned = false;
         for (size_t i = 0; i < current.size();) {
-            const auto sig = SampleRegion(frame, current[i].rect, 3);
-            if (SigDiff(sig, current[i].sig) > kRegionChangedFraction) {
+            auto sig = SampleRegion(frame, current[i].rect, 3);
+            if (SigDiff(sig, current[i].sig) > REGION_CHANGED_THRESHOLD) {
                 current.erase(current.begin() + static_cast<std::ptrdiff_t>(i));
                 pruned = true;
             } else {
@@ -268,21 +256,17 @@ void Pipeline::Run() {
         }
         if (pruned) Publish(current);
 
-        // 2) Has the screen changed enough to be worth running OCR?
-        auto grid = SampleRegion(frame, RECT{0, 0, frame.width, frame.height}, 4);
-        const double changedPct =
-            lastGrid.empty() ? 100.0 : SigDiff(grid, lastGrid) * 100.0;
+        auto grid = SampleRegion(frame, {0, 0, frame.width, frame.height}, 4);
+        double changedPct = lastGrid.empty() ? 100.0 : SigDiff(grid, lastGrid) * 100.0;
         if (!force && !pruned && changedPct < cfg_.changeThresholdPct) continue;
         lastGrid = std::move(grid);
 
-        // 3) OCR -> keep Chinese lines -> group into paragraphs.
-        std::vector<OcrLine> allLines = ocr_.Read(frame);
-        if (!allLines.empty()) {
-            std::wstring log = L"OCR raw (" + std::to_wstring(allLines.size()) + L"):";
-            for (const auto& l : allLines) log += L" [" + l.text + L" " + RectText(l.rect) + L"]";
+        std::vector<OcrLine> lines = ocr_.Read(frame);
+        if (!lines.empty()) {
+            std::wstring log = L"OCR raw (" + std::to_wstring(lines.size()) + L"):";
+            for (const auto& l : lines) log += L" [" + l.text + L" " + RectText(l.rect) + L"]";
             DebugLog(log);
         }
-        std::vector<OcrLine> lines = std::move(allLines);
         lines.erase(std::remove_if(lines.begin(), lines.end(),
                                    [&](const OcrLine& l) { return CountCjk(l.text) < cfg_.minCjkChars; }),
                     lines.end());
@@ -293,9 +277,8 @@ void Pipeline::Run() {
             DebugLog(log);
         }
 
-        if (SameBlocks(blocks, current)) continue;  // nothing new to show
+        if (SameBlocks(blocks, current)) continue;
 
-        // 4) Translate (cached) and publish.
         std::vector<std::wstring> sources;
         sources.reserve(blocks.size());
         for (const auto& b : blocks) sources.push_back(b.source);
@@ -305,8 +288,8 @@ void Pipeline::Run() {
         if (!translator_.Translate(sources, translated, err)) {
             DebugLog(L"Translate FAILED: " + err);
             overlay_.SetStatus(L"Translator: " + err);
-            lastGrid.clear();  // retry on the next cycle
-            WaitFor(kErrorBackoffMs);
+            lastGrid.clear();
+            WaitFor(ERROR_BACKOFF_MS);
             continue;
         }
         overlay_.SetStatus(L"");

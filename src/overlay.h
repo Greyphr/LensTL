@@ -6,9 +6,6 @@
 #include "config.h"
 #include "types.h"
 
-// Transparent, click-through, always-on-top window covering one monitor.
-// Draws a solid black box over each text block and the English translation on top.
-// Excluded from screen capture so our own output is never read back by OCR.
 class Overlay {
 public:
     Overlay() = default;
@@ -18,12 +15,8 @@ public:
 
     bool Create(HINSTANCE inst, const RECT& monitorRect, const Config& cfg, HICON icon = nullptr);
 
-    // Thread-safe. `origin` = where the capture region starts inside the overlay window.
     void SetBlocks(std::vector<TextBlock> blocks, POINT origin);
-    void SetStatus(const std::wstring& status);  // small error/status line, empty = hidden
-
-    // Thread-safe. Moves/resizes the overlay to the given screen rectangle so it can follow
-    // a selected application window instead of covering the whole monitor.
+    void SetStatus(const std::wstring& status);
     void SetBounds(const RECT& screenRect);
 
     bool ExcludedFromCapture() const { return excluded_; }
