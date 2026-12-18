@@ -4,7 +4,6 @@ config.ini
 launcher.ini
 LensTL_debug.log
 install_log.txt
-/dist/
 helper/.venv/
 helper/model/
 helper/tokenizer/
