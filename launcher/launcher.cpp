@@ -7,6 +7,8 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cwctype>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,7 @@ constexpr int kCmdShow = 4001;
 constexpr int kCmdStart = 4002;
 constexpr int kCmdStop = 4003;
 constexpr int kCmdExit = 4004;
+constexpr int kCmdSetup = 4005;
 
 constexpr int kIdTargetCombo = 4010;
 constexpr int kIdRefresh = 4011;
@@ -39,7 +42,7 @@ constexpr UINT_PTR kTimerPoll = 2;
 constexpr UINT kHelperStartDelayMs = 5000;
 constexpr UINT kPollIntervalMs = 500;
 
-enum class State { Stopped, Starting, Running };
+enum class State { Stopped, Starting, Running, Installing };
 
 HINSTANCE g_inst = nullptr;
 HWND g_hwnd = nullptr;
@@ -47,6 +50,7 @@ HWND g_title = nullptr;
 HWND g_status = nullptr;
 HWND g_btnStart = nullptr;
 HWND g_btnStop = nullptr;
+HWND g_btnSetup = nullptr;
 HWND g_combo = nullptr;
 HWND g_btnRefresh = nullptr;
 HWND g_chkAuto = nullptr;
@@ -74,6 +78,7 @@ HANDLE g_helperProc = nullptr;
 HANDLE g_helperJob = nullptr;
 HANDLE g_lensProc = nullptr;
 HANDLE g_lensJob = nullptr;
+HANDLE g_setupProc = nullptr;  // elevated installer process while Setup / Repair runs
 
 std::wstring ExeDir() {
     wchar_t buf[MAX_PATH] = {};
@@ -102,22 +107,95 @@ bool HelperPython(std::wstring& out) {
     return FileExists(out);
 }
 
-bool SetupReady(std::wstring* reason = nullptr) {
+// Checks the `home = ...` line of helper\.venv\pyvenv.cfg points to an existing Python install.
+bool VenvBaseValid(const std::wstring& venvDir) {
+    std::wifstream f((venvDir + L"\\pyvenv.cfg").c_str());
+    if (!f) return false;
+    std::wstring line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        const size_t eq = line.find(L'=');
+        if (eq == std::wstring::npos) continue;
+        std::wstring key = line.substr(0, eq);
+        while (!key.empty() && iswspace(key.back())) key.pop_back();
+        size_t a = 0;
+        while (a < key.size() && iswspace(key[a])) ++a;
+        key = key.substr(a);
+        if (key == L"home") {
+            std::wstring val = line.substr(eq + 1);
+            size_t b = 0;
+            while (b < val.size() && iswspace(val[b])) ++b;
+            size_t e = val.size();
+            while (e > b && iswspace(val[e - 1])) --e;
+            val = val.substr(b, e - b);
+            if (val.empty()) return false;
+            return FileExists(val + L"\\python.exe");
+        }
+    }
+    return false;
+}
+
+struct DepStatus {
+    bool appFiles = false;
+    bool ocr = false;
+    bool vcRuntime = false;
+    bool helperEnv = false;
+
+    bool AllOk() const { return appFiles && ocr && vcRuntime && helperEnv; }
+
+    std::wstring MissingList() const {
+        std::wstring s;
+        auto add = [&](const wchar_t* item) {
+            if (!s.empty()) s += L", ";
+            s += item;
+        };
+        if (!appFiles) add(L"LensTL program files");
+        if (!ocr) add(L"Chinese OCR language");
+        if (!vcRuntime) add(L"VC++ runtime");
+        if (!helperEnv) add(L"helper (Python/model)");
+        return s;
+    }
+};
+
+DepStatus CheckDependencies() {
+    DepStatus d;
     const std::wstring dir = ExeDir();
+    const std::wstring helper = Join(dir, L"helper");
+    const std::wstring venv = Join(helper, L".venv");
+    const std::wstring site = Join(Join(venv, L"Lib"), L"site-packages");
+
+    d.appFiles = FileExists(Join(dir, L"LensTL.exe")) && FileExists(Join(helper, L"server.py"));
+
+    wchar_t windir[MAX_PATH] = {};
+    GetWindowsDirectoryW(windir, MAX_PATH);
+    const std::wstring ocrRoot = std::wstring(windir) + L"\\OCR\\";
+    d.ocr = DirExists(ocrRoot + L"zh-cn") || DirExists(ocrRoot + L"zh-hans-cn");
+
+    wchar_t sysdir[MAX_PATH] = {};
+    GetSystemDirectoryW(sysdir, MAX_PATH);
+    const std::wstring sys = std::wstring(sysdir) + L"\\";
+    d.vcRuntime = FileExists(sys + L"vcruntime140.dll") && FileExists(sys + L"vcruntime140_1.dll") &&
+                  FileExists(sys + L"msvcp140.dll");
+
     std::wstring python;
-    if (!FileExists(Join(dir, L"LensTL.exe"))) {
-        if (reason) *reason = L"LensTL.exe was not found next to the launcher.";
-        return false;
+    bool pkgs = HelperPython(python) && VenvBaseValid(venv);
+    if (pkgs) {
+        for (const wchar_t* m : {L"ctranslate2", L"transformers", L"torch", L"sentencepiece"}) {
+            if (!DirExists(Join(site, m)) && !FileExists(Join(site, std::wstring(m) + L".py"))) {
+                pkgs = false;
+                break;
+            }
+        }
     }
-    if (!HelperPython(python)) {
-        if (reason) *reason = L"The helper environment is missing. Run helper\\setup_helper.bat once, then reopen this launcher.";
-        return false;
-    }
-    if (!DirExists(Join(Join(dir, L"helper"), L"model")) || !DirExists(Join(Join(dir, L"helper"), L"tokenizer"))) {
-        if (reason) *reason = L"The offline model is missing. Run helper\\setup_helper.bat once, then reopen this launcher.";
-        return false;
-    }
-    return true;
+    d.helperEnv = pkgs && DirExists(Join(helper, L"model")) && DirExists(Join(helper, L"tokenizer"));
+    return d;
+}
+
+bool SetupReady(std::wstring* reason = nullptr) {
+    const DepStatus d = CheckDependencies();
+    if (d.AllOk()) return true;
+    if (reason) *reason = L"Missing: " + d.MissingList() + L". Click Setup / Repair to install.";
+    return false;
 }
 
 std::wstring ProcessExeName(DWORD pid) {
@@ -286,12 +364,51 @@ void RefreshUi() {
     const bool stopped = g_state == State::Stopped;
     if (g_status) SetWindowTextW(g_status, g_statusText.c_str());
     if (g_btnStart) EnableWindow(g_btnStart, stopped && SetupReady());
-    if (g_btnStop) EnableWindow(g_btnStop, !stopped);
+    if (g_btnStop) EnableWindow(g_btnStop, g_state == State::Starting || g_state == State::Running);
+    if (g_btnSetup) EnableWindow(g_btnSetup, stopped);
     if (g_combo) EnableWindow(g_combo, stopped);
     if (g_btnRefresh) EnableWindow(g_btnRefresh, stopped);
     if (g_chkAuto) EnableWindow(g_chkAuto, stopped);
     if (g_sliderFont) EnableWindow(g_sliderFont, stopped && !g_autoFont);
     if (g_sliderOpacity) EnableWindow(g_sliderOpacity, stopped);
+}
+
+// Launches the elevated dependency installer (install_lensTl.ps1) next to the launcher.
+bool RunInstaller() {
+    const std::wstring dir = ExeDir();
+    const std::wstring script = Join(dir, L"install_lensTl.ps1");
+    if (!FileExists(script)) {
+        SetStatus(L"install_lensTl.ps1 was not found next to the launcher.");
+        RefreshUi();
+        return false;
+    }
+    const std::wstring params = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.hwnd = g_hwnd;
+    sei.lpVerb = L"runas";
+    sei.lpFile = L"powershell.exe";
+    sei.lpParameters = params.c_str();
+    sei.lpDirectory = dir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) {
+        SetStatus(L"Setup was cancelled or could not be started.");
+        RefreshUi();
+        return false;
+    }
+    g_setupProc = sei.hProcess;
+    g_state = State::Installing;
+    SetStatus(L"Installing requirements... follow the installer window.");
+    RefreshUi();
+    SetTimer(g_hwnd, kTimerPoll, kPollIntervalMs, nullptr);
+    return true;
+}
+
+void DoSetup() {
+    if (g_state != State::Stopped) return;
+    SaveSettings();
+    RunInstaller();
 }
 
 void StopAll() {
@@ -304,7 +421,12 @@ void StopAll() {
 
 void DoStop() {
     StopAll();
-    SetStatus(L"Stopped. Click Start to launch LensTL.");
+    std::wstring reason;
+    if (!SetupReady(&reason)) {
+        SetStatus(reason);
+    } else {
+        SetStatus(L"Stopped. Click Start to launch LensTL.");
+    }
     RefreshUi();
 }
 
@@ -412,6 +534,24 @@ void DoStart() {
 }
 
 void PollProcesses() {
+    if (g_state == State::Installing) {
+        if (g_setupProc && WaitForSingleObject(g_setupProc, 0) == WAIT_OBJECT_0) {
+            DWORD code = 0;
+            GetExitCodeProcess(g_setupProc, &code);
+            CloseHandle(g_setupProc);
+            g_setupProc = nullptr;
+            KillTimer(g_hwnd, kTimerPoll);
+            g_state = State::Stopped;
+            const DepStatus d = CheckDependencies();
+            if (d.AllOk()) {
+                SetStatus(L"Setup complete. Click Start to launch LensTL.");
+            } else {
+                SetStatus(L"Missing: " + d.MissingList() + L". See install_log.txt for details.");
+            }
+            RefreshUi();
+        }
+        return;
+    }
     if (g_state != State::Running) return;
 
     if (g_lensProc && !ProcessAlive(g_lensProc)) {
@@ -442,12 +582,14 @@ void PollProcesses() {
 void ShowTrayMenu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    const bool canStart = g_state == State::Stopped && SetupReady();
-    const bool canStop = g_state != State::Stopped;
+    const bool stopped = g_state == State::Stopped;
+    const bool canStart = stopped && SetupReady();
+    const bool canStop = g_state == State::Starting || g_state == State::Running;
     AppendMenuW(menu, MF_STRING, kCmdShow, L"Show LensTL Launcher");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (canStart ? 0 : MF_GRAYED), kCmdStart, L"Start LensTL");
     AppendMenuW(menu, MF_STRING | (canStop ? 0 : MF_GRAYED), kCmdStop, L"Stop LensTL");
+    AppendMenuW(menu, MF_STRING | (stopped ? 0 : MF_GRAYED), kCmdSetup, L"Setup / Repair");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
 
@@ -543,6 +685,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                      34, kCmdStart, g_fontNormal);
             g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 232, 118, 34,
                                     kCmdStop, g_fontNormal);
+            g_btnSetup = MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_PUSHBUTTON | WS_TABSTOP, 0, 276, 232,
+                                     144, 34, kCmdSetup, g_fontNormal);
             g_hint = MakeControl(hwnd, L"STATIC",
                                  L"LensTL follows the selected app window: the overlay only appears while that app is "
                                  L"in front and moves with it. Choose Full screen to cover the whole monitor. "
@@ -566,9 +710,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             RefreshTargetList();
 
-            std::wstring reason;
-            if (!SetupReady(&reason)) {
-                SetStatus(reason);
+            const DepStatus deps = CheckDependencies();
+            if (!deps.AllOk()) {
+                SetStatus(L"Missing: " + deps.MissingList() + L". Click Setup / Repair to install.");
             } else {
                 SetStatus(L"Stopped. Click Start to launch LensTL.");
             }
@@ -599,6 +743,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             switch (id) {
                 case kCmdStart: DoStart(); break;
                 case kCmdStop: DoStop(); break;
+                case kCmdSetup: DoSetup(); break;
                 case kCmdShow: ShowMainWindow(hwnd); break;
                 case kCmdExit:
                     StopAll();
@@ -643,6 +788,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_DESTROY:
             SaveSettings();
+            if (g_setupProc) {
+                CloseHandle(g_setupProc);
+                g_setupProc = nullptr;
+            }
             RemoveTrayIcon();
             if (g_fontTitle) DeleteObject(g_fontTitle);
             if (g_fontNormal) DeleteObject(g_fontNormal);

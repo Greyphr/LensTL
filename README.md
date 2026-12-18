@@ -58,6 +58,38 @@ per launch with `--auto-font=<0|1> --font-px=<px> --bg-opacity=<pct>`.
 To use DeepL instead, set `provider = deepl` in `config.ini`, add your key under `[deepl]`, and start
 `LensTL.exe` directly.
 
+## Install on another PC (no Visual Studio, Python, or preinstalled model needed)
+
+The built Release folder is self-contained for running: `LensTL.exe` and `LensTL_Launcher.exe` are compiled
+binaries with the **MSVC runtime linked statically**, so the target PC does not need Visual Studio, a compiler, or
+the Visual C++ redistributable for them. Copy the whole Release folder (or a zip of it) to the other PC, e.g.
+`C:\LensTL`, then either:
+
+- double-click **`Setup.bat`**, or
+- start **`LensTL_Launcher.exe`** — it checks dependencies and enables **Setup / Repair** whenever something is missing
+  (Start stays disabled until requirements are installed).
+
+The installer (`install_lensTl.ps1`, self-elevates via UAC) checks and installs:
+
+1. **Chinese (Simplified) OCR language** (`Language.Basic~~~zh-CN` + `Language.OCR~~~zh-CN`) via Windows
+   `Add-WindowsCapability` — needs admin and internet (Windows Update).
+2. **Microsoft Visual C++ 2015–2022 x64 runtime** if missing (required by the Python wheels) — downloads
+   `vc_redist.x64.exe` and installs silently.
+3. **Python 3 + offline helper**: uses an existing Python, or installs Python 3.12 (winget, fallback python.org
+   installer); creates `helper\.venv`, installs `helper\requirements.txt`, and runs `helper\setup_model.py`
+   (downloads/converts the Opus-MT model + tokenizer) when missing.
+4. Creates `config.ini` from `config.example.ini` if missing.
+
+Internet is needed once during setup; afterwards LensTL runs fully offline. Progress is written to `install_log.txt`
+next to the exes. To only see what is missing without installing anything:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File install_lensTl.ps1 -CheckOnly
+```
+
+Then start `LensTL_Launcher.exe` and click **Start**. (The exes are unsigned, so SmartScreen may ask you to confirm
+the first launch.)
+
 Default hotkeys (change in `config.ini`):
 
 | Action | Default |
@@ -89,7 +121,9 @@ Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU in
 | File | Job |
 |---|---|
 | `src/main.cpp` | Startup, monitor selection, hotkeys, message loop |
-| `launcher/launcher.cpp` | `LensTL_Launcher.exe`: Start/Stop window, app target selector, system tray icon |
+| `launcher/launcher.cpp` | `LensTL_Launcher.exe`: Start/Stop window, app target selector, dependency check + Setup / Repair, system tray icon |
+| `installer/install_lensTl.ps1` | Dependency checker/installer (OCR language, VC++ runtime, Python + helper env + model) |
+| `installer/Setup.bat` | Double-click wrapper that runs the installer |
 | `src/config.*` | Reads `config.ini` |
 | `src/capture.*` | Screenshot of the monitor/region |
 | `src/ocr.*` | Windows OCR wrapper, splits lines at large gaps |
