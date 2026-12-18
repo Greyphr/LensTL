@@ -18,9 +18,13 @@ public:
 
     bool Create(HINSTANCE inst, const RECT& monitorRect, const Config& cfg, HICON icon = nullptr);
 
-    // Thread-safe. `origin` = where the capture region starts inside the monitor.
+    // Thread-safe. `origin` = where the capture region starts inside the overlay window.
     void SetBlocks(std::vector<TextBlock> blocks, POINT origin);
     void SetStatus(const std::wstring& status);  // small error/status line, empty = hidden
+
+    // Thread-safe. Moves/resizes the overlay to the given screen rectangle so it can follow
+    // a selected application window instead of covering the whole monitor.
+    void SetBounds(const RECT& screenRect);
 
     bool ExcludedFromCapture() const { return excluded_; }
 
@@ -34,5 +38,7 @@ private:
     std::vector<TextBlock> blocks_;
     POINT origin_{0, 0};
     std::wstring status_;
+    RECT pendingBounds_{};
+    bool hasPendingBounds_ = false;
     bool excluded_ = false;
 };

@@ -3,9 +3,12 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -20,6 +23,9 @@ constexpr int kCmdShow = 4001;
 constexpr int kCmdStart = 4002;
 constexpr int kCmdStop = 4003;
 constexpr int kCmdExit = 4004;
+
+constexpr int kIdTargetCombo = 4010;
+constexpr int kIdRefresh = 4011;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
@@ -38,6 +44,8 @@ HWND g_title = nullptr;
 HWND g_status = nullptr;
 HWND g_btnStart = nullptr;
 HWND g_btnStop = nullptr;
+HWND g_combo = nullptr;
+HWND g_btnRefresh = nullptr;
 HWND g_hint = nullptr;
 HFONT g_fontTitle = nullptr;
 HFONT g_fontNormal = nullptr;
@@ -99,6 +107,103 @@ bool SetupReady(std::wstring* reason = nullptr) {
     return true;
 }
 
+std::wstring ProcessExeName(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return L"";
+    wchar_t buf[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    std::wstring name;
+    if (QueryFullProcessImageNameW(h, 0, buf, &size)) {
+        std::wstring full(buf, size);
+        const size_t pos = full.find_last_of(L"\\/");
+        name = (pos == std::wstring::npos) ? full : full.substr(pos + 1);
+    }
+    CloseHandle(h);
+    return name;
+}
+
+struct WindowEntry {
+    HWND hwnd;
+    std::wstring title;
+    std::wstring exe;
+};
+
+BOOL CALLBACK EnumAppWindowsProc(HWND hwnd, LPARAM lp) {
+    auto* list = reinterpret_cast<std::vector<WindowEntry>*>(lp);
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
+    if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    if (GetWindowTextLengthW(hwnd) <= 0) return TRUE;
+
+    // Skip cloaked UWP/suspended windows and shell desktop/taskbar windows.
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) return TRUE;
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, 64);
+    if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0 ||
+        wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
+        return TRUE;
+    }
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE;
+
+    wchar_t title[256] = {};
+    GetWindowTextW(hwnd, title, 256);
+    std::wstring t = title;
+    if (t.size() > 70) t = t.substr(0, 67) + L"...";
+    list->push_back({hwnd, t, ProcessExeName(pid)});
+    return TRUE;
+}
+
+void RefreshTargetList() {
+    if (!g_combo) return;
+
+    // Keep the previous selection if that window is still open.
+    HWND previous = nullptr;
+    const int prevSel = static_cast<int>(SendMessageW(g_combo, CB_GETCURSEL, 0, 0));
+    if (prevSel > 0) previous = reinterpret_cast<HWND>(SendMessageW(g_combo, CB_GETITEMDATA, prevSel, 0));
+
+    SendMessageW(g_combo, CB_RESETCONTENT, 0, 0);
+    const int fullIdx = static_cast<int>(SendMessageW(
+        g_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Full screen (whole monitor)")));
+    if (fullIdx >= 0) SendMessageW(g_combo, CB_SETITEMDATA, fullIdx, 0);
+
+    std::vector<WindowEntry> apps;
+    EnumWindows(&EnumAppWindowsProc, reinterpret_cast<LPARAM>(&apps));
+    std::sort(apps.begin(), apps.end(), [](const WindowEntry& a, const WindowEntry& b) {
+        const int c = _wcsicmp(a.exe.c_str(), b.exe.c_str());
+        if (c != 0) return c < 0;
+        return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0;
+    });
+
+    int select = 0;
+    for (const auto& app : apps) {
+        std::wstring label = app.title;
+        if (!app.exe.empty()) label += L"  -  " + app.exe;
+        const int idx = static_cast<int>(SendMessageW(g_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
+        if (idx >= 0) {
+            SendMessageW(g_combo, CB_SETITEMDATA, idx, reinterpret_cast<LPARAM>(app.hwnd));
+            if (app.hwnd == previous) select = idx;
+        }
+    }
+    SendMessageW(g_combo, CB_SETCURSEL, select, 0);
+}
+
+// Selected application window (null = full screen). stale=true when the chosen window was closed.
+HWND SelectedTarget(bool& stale) {
+    stale = false;
+    if (!g_combo) return nullptr;
+    const int sel = static_cast<int>(SendMessageW(g_combo, CB_GETCURSEL, 0, 0));
+    if (sel <= 0) return nullptr;
+    HWND target = reinterpret_cast<HWND>(SendMessageW(g_combo, CB_GETITEMDATA, sel, 0));
+    if (target && !IsWindow(target)) {
+        stale = true;
+        return nullptr;
+    }
+    return target;
+}
+
 HANDLE MakeKillOnCloseJob() {
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     if (!job) return nullptr;
@@ -142,6 +247,8 @@ void RefreshUi() {
     if (g_status) SetWindowTextW(g_status, g_statusText.c_str());
     if (g_btnStart) EnableWindow(g_btnStart, g_state == State::Stopped && SetupReady());
     if (g_btnStop) EnableWindow(g_btnStop, g_state != State::Stopped);
+    if (g_combo) EnableWindow(g_combo, g_state == State::Stopped);
+    if (g_btnRefresh) EnableWindow(g_btnRefresh, g_state == State::Stopped);
 }
 
 void StopAll() {
@@ -169,9 +276,22 @@ void DoLaunchLensTL() {
         return;
     }
 
+    bool stale = false;
+    HWND target = SelectedTarget(stale);
+    if (stale) {
+        StopAll();
+        SetStatus(L"The selected window was closed. Click Refresh and pick another app.");
+        RefreshUi();
+        return;
+    }
+
     const std::wstring dir = ExeDir();
     const std::wstring exe = Join(dir, L"LensTL.exe");
     std::wstring cmd = L"\"" + exe + L"\"";
+    if (target) {
+        cmd += L" --target-hwnd=";
+        cmd += std::to_wstring(reinterpret_cast<unsigned long long>(target));
+    }
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -189,7 +309,11 @@ void DoLaunchLensTL() {
     g_lensProc = pi.hProcess;
     g_lensJob = job;
     g_state = State::Running;
-    SetStatus(L"Running - LensTL overlay is active in the background.");
+    if (target) {
+        SetStatus(L"Running - LensTL is showing over the selected app window.");
+    } else {
+        SetStatus(L"Running - LensTL overlay is active on the whole screen.");
+    }
     RefreshUi();
     SetTimer(g_hwnd, kTimerPoll, kPollIntervalMs, nullptr);
 }
@@ -199,6 +323,13 @@ void DoStart() {
     std::wstring reason;
     if (!SetupReady(&reason)) {
         SetStatus(reason);
+        RefreshUi();
+        return;
+    }
+    bool stale = false;
+    SelectedTarget(stale);
+    if (stale) {
+        SetStatus(L"The selected window is no longer open. Click Refresh and pick another app.");
         RefreshUi();
         return;
     }
@@ -340,15 +471,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                       DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
             g_title = MakeControl(hwnd, L"STATIC", L"LensTL Launcher", SS_LEFT, 0, 20, 14, 400, 28, 0, g_fontTitle);
-            g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 46, 400, 48, 0, g_fontNormal);
-            g_btnStart = MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 20, 104, 118,
+            g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 44, 400, 44, 0, g_fontNormal);
+
+            MakeControl(hwnd, L"STATIC", L"Show translations over:", SS_LEFT, 0, 20, 94, 400, 18, 0, g_fontNormal);
+            g_combo = MakeControl(hwnd, L"COMBOBOX", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, 20, 116,
+                                  324, 240, kIdTargetCombo, g_fontNormal);
+            g_btnRefresh = MakeControl(hwnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 0, 352, 115, 68, 26,
+                                       kIdRefresh, g_fontSmall);
+
+            g_btnStart = MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 20, 164, 118,
                                      34, kCmdStart, g_fontNormal);
-            g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 104, 118, 34,
+            g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 164, 118, 34,
                                     kCmdStop, g_fontNormal);
             g_hint = MakeControl(hwnd, L"STATIC",
-                                 L"Close this window to keep LensTL running in the system tray. "
-                                 L"Use the tray icon to show this window, start/stop, or exit.",
-                                 SS_LEFT, 0, 20, 152, 400, 44, 0, g_fontSmall);
+                                 L"LensTL follows the selected app window: the overlay only appears while that app is "
+                                 L"in front and moves with it. Choose Full screen to cover the whole monitor. "
+                                 L"Close this window to keep LensTL running in the system tray.",
+                                 SS_LEFT, 0, 20, 206, 400, 76, 0, g_fontSmall);
+
+            RefreshTargetList();
 
             std::wstring reason;
             if (!SetupReady(&reason)) {
@@ -367,6 +508,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_COMMAND: {
             const int id = LOWORD(wParam);
+            if (id == kIdRefresh) {
+                if (HIWORD(wParam) == BN_CLICKED && g_state == State::Stopped) RefreshTargetList();
+                return 0;
+            }
             switch (id) {
                 case kCmdStart: DoStart(); break;
                 case kCmdStop: DoStop(); break;
@@ -447,8 +592,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // Fixed-size window (client 440 x 212).
-    RECT rc{0, 0, 440, 212};
+    // Fixed-size window (client 440 x 292).
+    RECT rc{0, 0, 440, 292};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     const int w = rc.right - rc.left;

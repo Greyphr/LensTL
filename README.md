@@ -40,6 +40,12 @@ Or open the folder in Visual Studio ("Open a local folder") and build `LensTL`.
    everything running — it stays in the system tray with a right-click menu (Show / Start / Stop / Exit). LensTL is
    stopped automatically when it quits (e.g. `CTRL+ALT+Q`).
    Alternatively, `run_lensTL.bat` still works and does the same from a console window.
+5. **Choose where translations show up** in the launcher's **Show translations over** dropdown:
+   - **Full screen (whole monitor)** — the overlay can translate anywhere on the monitor (default).
+   - **An open application** (e.g. your game) — LensTL covers only that app's window, moves/resizes its
+     overlay with the window, and only shows translations while that app is in the foreground
+     (it clears/hides them when another app is in front). The list updates with **Refresh**.
+     The launcher passes `--target-hwnd=<hwnd>` to `LensTL.exe` for this mode.
 
 To use DeepL instead, set `provider = deepl` in `config.ini`, add your key under `[deepl]`, and start
 `LensTL.exe` directly.
@@ -69,7 +75,7 @@ Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU in
 | File | Job |
 |---|---|
 | `src/main.cpp` | Startup, monitor selection, hotkeys, message loop |
-| `launcher/launcher.cpp` | `LensTL_Launcher.exe`: Start/Stop window + system tray icon |
+| `launcher/launcher.cpp` | `LensTL_Launcher.exe`: Start/Stop window, app target selector, system tray icon |
 | `src/config.*` | Reads `config.ini` |
 | `src/capture.*` | Screenshot of the monitor/region |
 | `src/ocr.*` | Windows OCR wrapper, splits lines at large gaps |

@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <shellapi.h>
 #include <unknwn.h>
 
 #include <algorithm>
@@ -52,6 +53,28 @@ void Fail(const std::wstring& msg) {
     MessageBoxW(nullptr, msg.c_str(), L"LensTL", MB_OK | MB_ICONERROR);
 }
 
+// Optional command line: LensTL.exe --target-hwnd=<decimal hwnd>
+// Selects an application window to follow (the launcher passes this when an app is chosen).
+HWND ParseTargetWindow() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return nullptr;
+    HWND target = nullptr;
+    const std::wstring prefix = L"--target-hwnd=";
+    for (int i = 1; i < argc; ++i) {
+        std::wstring a = argv[i];
+        if (a.rfind(prefix, 0) == 0) {
+            wchar_t* end = nullptr;
+            const unsigned long long v = wcstoull(a.c_str() + prefix.size(), &end, 10);
+            if (end != a.c_str() + prefix.size() && v != 0) {
+                target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(v));
+            }
+        }
+    }
+    LocalFree(argv);
+    return target;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
@@ -79,6 +102,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
+    // Optional: follow one selected application window instead of the whole monitor.
+    HWND targetWindow = ParseTargetWindow();
+    if (targetWindow && !IsWindow(targetWindow)) {
+        Fail(L"The selected application window is no longer open.\n\n"
+             L"Pick it again in LensTL Launcher (Refresh, then select the app).");
+        return 1;
+    }
+
     OcrReader ocr;
     std::wstring err;
     if (!ocr.Init(cfg.ocrLanguage, err)) {
@@ -103,7 +134,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    Pipeline pipeline(cfg, monitor, overlay, ocr, translator);
+    Pipeline pipeline(cfg, monitor, overlay, ocr, translator, targetWindow);
 
     std::wstring hotkeyProblems;
     auto reg = [&](int id, const Hotkey& hk, const wchar_t* name) {

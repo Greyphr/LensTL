@@ -9,6 +9,7 @@
 namespace {
 constexpr wchar_t kClassName[] = L"LensTLOverlay";
 constexpr UINT kRefreshMsg = WM_APP + 1;
+constexpr UINT kBoundsMsg = WM_APP + 2;
 constexpr COLORREF kKeyColor = RGB(255, 0, 255);  // drawn as fully transparent
 constexpr UINT_PTR kTopmostTimer = 1;
 }  // namespace
@@ -68,6 +69,16 @@ void Overlay::SetStatus(const std::wstring& status) {
     if (hwnd_) PostMessageW(hwnd_, kRefreshMsg, 0, 0);
 }
 
+void Overlay::SetBounds(const RECT& screenRect) {
+    if (screenRect.right <= screenRect.left || screenRect.bottom <= screenRect.top) return;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        pendingBounds_ = screenRect;
+        hasPendingBounds_ = true;
+    }
+    if (hwnd_) PostMessageW(hwnd_, kBoundsMsg, 0, 0);
+}
+
 LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     Overlay* self = nullptr;
     if (m == WM_NCCREATE) {
@@ -87,6 +98,23 @@ LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return MA_NOACTIVATE;
         case kRefreshMsg:
             InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        case kBoundsMsg:
+            if (self) {
+                RECT r{};
+                bool has = false;
+                {
+                    std::lock_guard<std::mutex> lk(self->mtx_);
+                    r = self->pendingBounds_;
+                    has = self->hasPendingBounds_;
+                    self->hasPendingBounds_ = false;
+                }
+                if (has) {
+                    SetWindowPos(h, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                                 SWP_NOACTIVATE);
+                    InvalidateRect(h, nullptr, FALSE);
+                }
+            }
             return 0;
         case WM_TIMER:
             if (w == kTopmostTimer) {

@@ -22,7 +22,7 @@ add_executable(LensTL WIN32
 
 target_compile_definitions(LensTL PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(LensTL PRIVATE /W3 /utf-8 /permissive- /EHsc)
-target_link_libraries(LensTL PRIVATE windowsapp user32 gdi32)
+target_link_libraries(LensTL PRIVATE windowsapp user32 gdi32 shell32)
 
 # Small Launcher window + tray icon that starts/stops the helper and LensTL
 add_executable(LensTL_Launcher WIN32
@@ -31,7 +31,7 @@ add_executable(LensTL_Launcher WIN32
 )
 target_compile_definitions(LensTL_Launcher PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(LensTL_Launcher PRIVATE /W3 /utf-8 /permissive- /EHsc)
-target_link_libraries(LensTL_Launcher PRIVATE user32 gdi32 comctl32 shell32)
+target_link_libraries(LensTL_Launcher PRIVATE user32 gdi32 comctl32 shell32 dwmapi)
 
 # Copy the example config next to the exe
 add_custom_command(TARGET LensTL POST_BUILD
