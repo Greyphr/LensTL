@@ -69,6 +69,12 @@ Default hotkeys (change in `config.ini`):
 If something goes wrong (bad key, quota, network), a small red status line appears in the
 top-left corner of the overlay.
 
+**Troubleshooting text that isn't translated:** every run writes `LensTL_debug.log` next to `LensTL.exe`
+(overwritten on each Start, ~4 MB cap; set `LENSTL_DEBUG_LOG=0` to disable). It records the raw lines Windows OCR
+returned, the grouped blocks, and the translations (or the translator error) — so you can see whether the text was
+not recognised by OCR, dropped, or failed to translate. Example: the WeGame launcher button `开始下载` is recognised
+as a 64x16 line and translated to "Start Downloading".
+
 ## How it works
 
 ```

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <string>
 
 #include <winrt/Windows.Foundation.h>
 
@@ -11,6 +13,40 @@
 #include "grouping.h"
 
 namespace {
+
+// Diagnostic log: LensTL_debug.log next to the exe. Truncated at every Run start, capped at ~4 MB.
+// Set the environment variable LENSTL_DEBUG_LOG=0 to disable it.
+void DebugLog(const std::wstring& msg, bool truncate = false) {
+    static const bool enabled = []() {
+        wchar_t buf[8] = {};
+        if (GetEnvironmentVariableW(L"LENSTL_DEBUG_LOG", buf, 8) > 0 && buf[0] == L'0') return false;
+        return true;
+    }();
+    if (!enabled) return;
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring p(exe);
+    const size_t slash = p.find_last_of(L"\\/");
+    p = (slash == std::wstring::npos ? L"." : p.substr(0, slash + 1)) + L"LensTL_debug.log";
+    if (!truncate) {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad)) {
+            const unsigned long long sz =
+                (static_cast<unsigned long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+            if (sz > 4ull * 1024 * 1024) return;
+        }
+    }
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, p.c_str(), truncate ? L"w, ccs=UTF-8" : L"a, ccs=UTF-8") == 0 && f) {
+        fwprintf(f, L"%ls\n", msg.c_str());
+        fclose(f);
+    }
+}
+
+std::wstring RectText(const RECT& r) {
+    return L"(" + std::to_wstring(r.left) + L"," + std::to_wstring(r.top) + L" " +
+           std::to_wstring(r.right - r.left) + L"x" + std::to_wstring(r.bottom - r.top) + L")";
+}
 
 // A block's region counts as "changed" when more than this fraction of its samples moved.
 constexpr double kRegionChangedFraction = 0.15;
@@ -141,6 +177,10 @@ void Pipeline::Run() {
         return;
     }
     if (targetHwnd_ && IsWindow(targetHwnd_)) overlay_.SetBounds(targetBase_);
+    DebugLog(L"--- Run start target=" + std::to_wstring(reinterpret_cast<unsigned long long>(targetHwnd_)) +
+             L" area=" + RectText(area_) + L" autoFont=" + (cfg_.autoFontSize ? L"1" : L"0") +
+             L" fontPx=" + std::to_wstring(cfg_.fontPx) + L" opacity=" + std::to_wstring(cfg_.bgOpacityPct),
+             true);
 
     Frame frame;
     std::vector<TextBlock> current;   // what the overlay is showing right now
@@ -199,6 +239,7 @@ void Pipeline::Run() {
                 targetActive = true;
                 lastGrid.clear();
                 force_ = true;  // scan right away when the user switches back to the app
+                DebugLog(L"target active area=" + RectText(area_));
             }
         }
 
@@ -235,11 +276,22 @@ void Pipeline::Run() {
         lastGrid = std::move(grid);
 
         // 3) OCR -> keep Chinese lines -> group into paragraphs.
-        std::vector<OcrLine> lines = ocr_.Read(frame);
+        std::vector<OcrLine> allLines = ocr_.Read(frame);
+        if (!allLines.empty()) {
+            std::wstring log = L"OCR raw (" + std::to_wstring(allLines.size()) + L"):";
+            for (const auto& l : allLines) log += L" [" + l.text + L" " + RectText(l.rect) + L"]";
+            DebugLog(log);
+        }
+        std::vector<OcrLine> lines = std::move(allLines);
         lines.erase(std::remove_if(lines.begin(), lines.end(),
                                    [&](const OcrLine& l) { return CountCjk(l.text) < cfg_.minCjkChars; }),
                     lines.end());
         std::vector<TextBlock> blocks = GroupLines(std::move(lines));
+        if (!blocks.empty()) {
+            std::wstring log = L"Blocks (" + std::to_wstring(blocks.size()) + L"):";
+            for (const auto& b : blocks) log += L" [" + b.source + L" " + RectText(b.rect) + L"]";
+            DebugLog(log);
+        }
 
         if (SameBlocks(blocks, current)) continue;  // nothing new to show
 
@@ -251,12 +303,18 @@ void Pipeline::Run() {
         std::vector<std::wstring> translated;
         std::wstring err;
         if (!translator_.Translate(sources, translated, err)) {
+            DebugLog(L"Translate FAILED: " + err);
             overlay_.SetStatus(L"Translator: " + err);
             lastGrid.clear();  // retry on the next cycle
             WaitFor(kErrorBackoffMs);
             continue;
         }
         overlay_.SetStatus(L"");
+        {
+            std::wstring log = L"Translated:";
+            for (size_t i = 0; i < blocks.size(); ++i) log += L" [" + blocks[i].source + L" => " + translated[i] + L"]";
+            DebugLog(log);
+        }
 
         for (size_t i = 0; i < blocks.size(); ++i) {
             blocks[i].translated = translated[i];
