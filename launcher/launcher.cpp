@@ -26,6 +26,9 @@ constexpr int kCmdExit = 4004;
 
 constexpr int kIdTargetCombo = 4010;
 constexpr int kIdRefresh = 4011;
+constexpr int kIdAutoFont = 4020;
+constexpr int kIdFontSlider = 4021;
+constexpr int kIdOpacitySlider = 4022;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
@@ -46,7 +49,17 @@ HWND g_btnStart = nullptr;
 HWND g_btnStop = nullptr;
 HWND g_combo = nullptr;
 HWND g_btnRefresh = nullptr;
+HWND g_chkAuto = nullptr;
+HWND g_sliderFont = nullptr;
+HWND g_sliderOpacity = nullptr;
+HWND g_lblFont = nullptr;
+HWND g_lblOpacity = nullptr;
 HWND g_hint = nullptr;
+
+// Display settings (persisted in launcher.ini next to the exe).
+bool g_autoFont = true;
+int g_fontPx = 20;
+int g_bgOpacity = 75;
 HFONT g_fontTitle = nullptr;
 HFONT g_fontNormal = nullptr;
 HFONT g_fontSmall = nullptr;
@@ -242,13 +255,43 @@ void SetStatus(const std::wstring& text) {
     if (g_status) SetWindowTextW(g_status, g_statusText.c_str());
 }
 
+std::wstring LauncherIniPath() {
+    return Join(ExeDir(), L"launcher.ini");
+}
+
+void LoadSettings() {
+    const std::wstring ini = LauncherIniPath();
+    g_autoFont = GetPrivateProfileIntW(L"display", L"auto_font", 1, ini.c_str()) != 0;
+    g_fontPx = std::clamp<int>(GetPrivateProfileIntW(L"display", L"font_px", 20, ini.c_str()), 10, 48);
+    g_bgOpacity = std::clamp<int>(GetPrivateProfileIntW(L"display", L"bg_opacity", 75, ini.c_str()), 0, 100);
+}
+
+void SaveSettings() {
+    const std::wstring ini = LauncherIniPath();
+    WritePrivateProfileStringW(L"display", L"auto_font", g_autoFont ? L"1" : L"0", ini.c_str());
+    WritePrivateProfileStringW(L"display", L"font_px", std::to_wstring(g_fontPx).c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"display", L"bg_opacity", std::to_wstring(g_bgOpacity).c_str(), ini.c_str());
+}
+
+void UpdateSettingLabels() {
+    if (g_lblFont) {
+        const std::wstring t = g_autoFont ? L"Auto" : (std::to_wstring(g_fontPx) + L" px");
+        SetWindowTextW(g_lblFont, t.c_str());
+    }
+    if (g_lblOpacity) SetWindowTextW(g_lblOpacity, (std::to_wstring(g_bgOpacity) + L"%").c_str());
+}
+
 void RefreshUi() {
     if (!g_hwnd) return;
+    const bool stopped = g_state == State::Stopped;
     if (g_status) SetWindowTextW(g_status, g_statusText.c_str());
-    if (g_btnStart) EnableWindow(g_btnStart, g_state == State::Stopped && SetupReady());
-    if (g_btnStop) EnableWindow(g_btnStop, g_state != State::Stopped);
-    if (g_combo) EnableWindow(g_combo, g_state == State::Stopped);
-    if (g_btnRefresh) EnableWindow(g_btnRefresh, g_state == State::Stopped);
+    if (g_btnStart) EnableWindow(g_btnStart, stopped && SetupReady());
+    if (g_btnStop) EnableWindow(g_btnStop, !stopped);
+    if (g_combo) EnableWindow(g_combo, stopped);
+    if (g_btnRefresh) EnableWindow(g_btnRefresh, stopped);
+    if (g_chkAuto) EnableWindow(g_chkAuto, stopped);
+    if (g_sliderFont) EnableWindow(g_sliderFont, stopped && !g_autoFont);
+    if (g_sliderOpacity) EnableWindow(g_sliderOpacity, stopped);
 }
 
 void StopAll() {
@@ -292,6 +335,10 @@ void DoLaunchLensTL() {
         cmd += L" --target-hwnd=";
         cmd += std::to_wstring(reinterpret_cast<unsigned long long>(target));
     }
+    cmd += L" --auto-font=" + std::wstring(g_autoFont ? L"1" : L"0");
+    cmd += L" --font-px=" + std::to_wstring(g_fontPx);
+    cmd += L" --bg-opacity=" + std::to_wstring(g_bgOpacity);
+    SaveSettings();
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -459,6 +506,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             g_hwnd = hwnd;
+            LoadSettings();
 
             g_fontTitle = CreateFontW(-18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -479,15 +527,42 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_btnRefresh = MakeControl(hwnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 0, 352, 115, 68, 26,
                                        kIdRefresh, g_fontSmall);
 
-            g_btnStart = MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 20, 164, 118,
+            // Display options: font sizing + background opacity.
+            g_chkAuto = MakeControl(hwnd, L"BUTTON", L"Auto-fit font to the text box",
+                                    BS_AUTOCHECKBOX | WS_TABSTOP, 0, 20, 146, 300, 20, kIdAutoFont, g_fontSmall);
+            MakeControl(hwnd, L"STATIC", L"Font size:", SS_LEFT, 0, 20, 172, 70, 18, 0, g_fontSmall);
+            g_sliderFont = MakeControl(hwnd, L"msctls_trackbar32", nullptr, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP,
+                                       0, 92, 166, 234, 26, kIdFontSlider, g_fontSmall);
+            g_lblFont = MakeControl(hwnd, L"STATIC", L"Auto", SS_LEFT, 0, 334, 172, 70, 18, 0, g_fontSmall);
+            MakeControl(hwnd, L"STATIC", L"Background opacity:", SS_LEFT, 0, 20, 200, 128, 18, 0, g_fontSmall);
+            g_sliderOpacity = MakeControl(hwnd, L"msctls_trackbar32", nullptr, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP,
+                                          0, 150, 194, 176, 26, kIdOpacitySlider, g_fontSmall);
+            g_lblOpacity = MakeControl(hwnd, L"STATIC", L"75%", SS_LEFT, 0, 334, 200, 70, 18, 0, g_fontSmall);
+
+            g_btnStart = MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 20, 232, 118,
                                      34, kCmdStart, g_fontNormal);
-            g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 164, 118, 34,
+            g_btnStop = MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 148, 232, 118, 34,
                                     kCmdStop, g_fontNormal);
             g_hint = MakeControl(hwnd, L"STATIC",
                                  L"LensTL follows the selected app window: the overlay only appears while that app is "
                                  L"in front and moves with it. Choose Full screen to cover the whole monitor. "
                                  L"Close this window to keep LensTL running in the system tray.",
-                                 SS_LEFT, 0, 20, 206, 400, 76, 0, g_fontSmall);
+                                 SS_LEFT, 0, 20, 276, 400, 66, 0, g_fontSmall);
+
+            if (g_chkAuto) {
+                SendMessageW(g_chkAuto, BM_SETCHECK, g_autoFont ? BST_CHECKED : BST_UNCHECKED, 0);
+            }
+            if (g_sliderFont) {
+                SendMessageW(g_sliderFont, TBM_SETRANGE, TRUE, MAKELPARAM(10, 48));
+                SendMessageW(g_sliderFont, TBM_SETPAGESIZE, 0, 4);
+                SendMessageW(g_sliderFont, TBM_SETPOS, TRUE, g_fontPx);
+            }
+            if (g_sliderOpacity) {
+                SendMessageW(g_sliderOpacity, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+                SendMessageW(g_sliderOpacity, TBM_SETPAGESIZE, 0, 10);
+                SendMessageW(g_sliderOpacity, TBM_SETPOS, TRUE, g_bgOpacity);
+            }
+            UpdateSettingLabels();
 
             RefreshTargetList();
 
@@ -512,6 +587,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (HIWORD(wParam) == BN_CLICKED && g_state == State::Stopped) RefreshTargetList();
                 return 0;
             }
+            if (id == kIdAutoFont) {
+                if (HIWORD(wParam) == BN_CLICKED) {
+                    g_autoFont = g_chkAuto && SendMessageW(g_chkAuto, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    UpdateSettingLabels();
+                    SaveSettings();
+                    RefreshUi();
+                }
+                return 0;
+            }
             switch (id) {
                 case kCmdStart: DoStart(); break;
                 case kCmdStop: DoStop(); break;
@@ -523,6 +607,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 default: break;
             }
+            return 0;
+        }
+        case WM_HSCROLL: {
+            if (reinterpret_cast<HWND>(lParam) == g_sliderFont) {
+                g_fontPx = std::clamp<int>(static_cast<int>(SendMessageW(g_sliderFont, TBM_GETPOS, 0, 0)), 10, 48);
+                UpdateSettingLabels();
+            } else if (reinterpret_cast<HWND>(lParam) == g_sliderOpacity) {
+                g_bgOpacity = std::clamp<int>(static_cast<int>(SendMessageW(g_sliderOpacity, TBM_GETPOS, 0, 0)), 0, 100);
+                UpdateSettingLabels();
+            }
+            if (LOWORD(wParam) == TB_ENDTRACK) SaveSettings();
             return 0;
         }
         case kTrayMessage: {
@@ -547,6 +642,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             ShowWindow(hwnd, SW_HIDE);
             return 0;
         case WM_DESTROY:
+            SaveSettings();
             RemoveTrayIcon();
             if (g_fontTitle) DeleteObject(g_fontTitle);
             if (g_fontNormal) DeleteObject(g_fontNormal);
@@ -572,7 +668,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     g_inst = inst;
-    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
 
     WNDCLASSEXW wc{};
@@ -592,8 +688,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // Fixed-size window (client 440 x 292).
-    RECT rc{0, 0, 440, 292};
+    // Fixed-size window (client 440 x 352).
+    RECT rc{0, 0, 440, 352};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     const int w = rc.right - rc.left;

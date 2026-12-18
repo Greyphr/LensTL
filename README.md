@@ -47,6 +47,14 @@ Or open the folder in Visual Studio ("Open a local folder") and build `LensTL`.
      (it clears/hides them when another app is in front). The list updates with **Refresh**.
      The launcher passes `--target-hwnd=<hwnd>` to `LensTL.exe` for this mode.
 
+Display options in the launcher (saved in `launcher.ini` and passed to `LensTL.exe`):
+- **Auto-fit font to the text box** (default) — the font shrinks (down to `min_font_px`) to stay inside the original
+  OCR box so the box doesn't grow and block the screen. Uncheck to use a fixed **Font size** (10–48 px) instead;
+  the box then grows to fit the text.
+- **Background opacity** (0–100%, default 75%) — makes the black background of the text boxes translucent.
+These can also be set in `config.ini` under `[overlay]` (`auto_font_size`, `font_px`, `bg_opacity`), or overridden
+per launch with `--auto-font=<0|1> --font-px=<px> --bg-opacity=<pct>`.
+
 To use DeepL instead, set `provider = deepl` in `config.ini`, add your key under `[deepl]`, and start
 `LensTL.exe` directly.
 

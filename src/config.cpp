@@ -115,9 +115,12 @@ Config Config::Load(const std::wstring& path) {
     c.minCjkChars = std::max(1, GetInt(p, L"ocr", L"min_cjk_chars", c.minCjkChars));
 
     c.fontName = GetStr(p, L"overlay", L"font", c.fontName.c_str());
-    c.minFontPx = std::max(6, GetInt(p, L"overlay", L"min_font_px", c.minFontPx));
-    c.maxFontPx = std::max(c.minFontPx, GetInt(p, L"overlay", L"max_font_px", c.maxFontPx));
+    c.minFontPx = std::clamp(GetInt(p, L"overlay", L"min_font_px", c.minFontPx), 6, 72);
+    c.maxFontPx = std::clamp(GetInt(p, L"overlay", L"max_font_px", c.maxFontPx), c.minFontPx, 96);
     c.paddingPx = std::max(0, GetInt(p, L"overlay", L"padding_px", c.paddingPx));
+    c.autoFontSize = GetInt(p, L"overlay", L"auto_font_size", c.autoFontSize ? 1 : 0) != 0;
+    c.fontPx = std::clamp(GetInt(p, L"overlay", L"font_px", c.fontPx), 6, 96);
+    c.bgOpacityPct = std::clamp(GetInt(p, L"overlay", L"bg_opacity", c.bgOpacityPct), 0, 100);
 
     c.hkToggle = ParseHotkey(GetStr(p, L"hotkeys", L"toggle", L"CTRL+ALT+T"), c.hkToggle);
     c.hkRefresh = ParseHotkey(GetStr(p, L"hotkeys", L"refresh", L"CTRL+ALT+R"), c.hkRefresh);

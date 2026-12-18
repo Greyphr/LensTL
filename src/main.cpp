@@ -53,26 +53,51 @@ void Fail(const std::wstring& msg) {
     MessageBoxW(nullptr, msg.c_str(), L"LensTL", MB_OK | MB_ICONERROR);
 }
 
-// Optional command line: LensTL.exe --target-hwnd=<decimal hwnd>
-// Selects an application window to follow (the launcher passes this when an app is chosen).
-HWND ParseTargetWindow() {
+// Optional command line (passed by the launcher; overrides config.ini):
+//   --target-hwnd=<decimal hwnd>   follow one application window instead of the whole monitor
+//   --auto-font=0|1                auto-fit font to the text box, or fixed size
+//   --font-px=<6..96>              fixed font size in pixels
+//   --bg-opacity=<0..100>          opacity of the black background box in percent
+struct LaunchArgs {
+    HWND target = nullptr;
+    int autoFont = -1;
+    int fontPx = -1;
+    int bgOpacity = -1;
+};
+
+bool ParseIntArg(const std::wstring& arg, const std::wstring& prefix, int& out) {
+    if (arg.rfind(prefix, 0) != 0) return false;
+    const wchar_t* s = arg.c_str() + prefix.size();
+    wchar_t* end = nullptr;
+    const long v = wcstol(s, &end, 10);
+    if (end == s) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+LaunchArgs ParseLaunchArgs() {
+    LaunchArgs out;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv) return nullptr;
-    HWND target = nullptr;
-    const std::wstring prefix = L"--target-hwnd=";
+    if (!argv) return out;
+    const std::wstring targetPrefix = L"--target-hwnd=";
     for (int i = 1; i < argc; ++i) {
-        std::wstring a = argv[i];
-        if (a.rfind(prefix, 0) == 0) {
+        const std::wstring a = argv[i];
+        if (a.rfind(targetPrefix, 0) == 0) {
             wchar_t* end = nullptr;
-            const unsigned long long v = wcstoull(a.c_str() + prefix.size(), &end, 10);
-            if (end != a.c_str() + prefix.size() && v != 0) {
-                target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(v));
+            const unsigned long long v = wcstoull(a.c_str() + targetPrefix.size(), &end, 10);
+            if (end != a.c_str() + targetPrefix.size() && v != 0) {
+                out.target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(v));
             }
+        } else {
+            int v = 0;
+            if (ParseIntArg(a, L"--auto-font=", v)) out.autoFont = v;
+            else if (ParseIntArg(a, L"--font-px=", v)) out.fontPx = v;
+            else if (ParseIntArg(a, L"--bg-opacity=", v)) out.bgOpacity = v;
         }
     }
     LocalFree(argv);
-    return target;
+    return out;
 }
 
 }  // namespace
@@ -84,6 +109,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     const std::wstring configPath = Config::DefaultPath();
     Config cfg = Config::Load(configPath);
+    const LaunchArgs args = ParseLaunchArgs();
+    if (args.autoFont >= 0) cfg.autoFontSize = args.autoFont != 0;
+    if (args.fontPx > 0) cfg.fontPx = std::clamp(args.fontPx, 6, 96);
+    if (args.bgOpacity >= 0) cfg.bgOpacityPct = std::clamp(args.bgOpacity, 0, 100);
 
     const bool useDeepL = (cfg.provider == L"deepl");
     if (!useDeepL && cfg.provider != L"local") {
@@ -103,7 +132,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     // Optional: follow one selected application window instead of the whole monitor.
-    HWND targetWindow = ParseTargetWindow();
+    HWND targetWindow = args.target;
     if (targetWindow && !IsWindow(targetWindow)) {
         Fail(L"The selected application window is no longer open.\n\n"
              L"Pick it again in LensTL Launcher (Refresh, then select the app).");

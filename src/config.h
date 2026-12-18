@@ -32,9 +32,12 @@ struct Config {
 
     // [overlay]
     std::wstring fontName = L"Segoe UI";
-    int minFontPx = 12;
+    int minFontPx = 8;
     int maxFontPx = 40;
     int paddingPx = 6;
+    bool autoFontSize = true;   // shrink font to fit the original text box
+    int fontPx = 20;            // fixed font size when autoFontSize is false
+    int bgOpacityPct = 75;      // black box opacity, 0 = invisible ... 100 = solid black
 
     // [hotkeys]
     Hotkey hkToggle{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'T'};

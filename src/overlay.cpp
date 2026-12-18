@@ -10,7 +10,6 @@ namespace {
 constexpr wchar_t kClassName[] = L"LensTLOverlay";
 constexpr UINT kRefreshMsg = WM_APP + 1;
 constexpr UINT kBoundsMsg = WM_APP + 2;
-constexpr COLORREF kKeyColor = RGB(255, 0, 255);  // drawn as fully transparent
 constexpr UINT_PTR kTopmostTimer = 1;
 }  // namespace
 
@@ -43,7 +42,8 @@ bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg, HICON i
         SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
     }
 
-    SetLayeredWindowAttributes(hwnd_, kKeyColor, 0, LWA_COLORKEY);
+    // The window is painted with per-pixel alpha (UpdateLayeredWindow in Paint), so the black
+    // boxes can be translucent and the rest of the window fully transparent.
     excluded_ = SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE) != FALSE;
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
@@ -139,10 +139,15 @@ LRESULT CALLBACK Overlay::WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 void Overlay::Paint(HWND hwnd) {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(hwnd, &ps);
+    (void)hdc;
 
     RECT client;
     GetClientRect(hwnd, &client);
     const int W = client.right, H = client.bottom;
+    if (W <= 0 || H <= 0) {
+        EndPaint(hwnd, &ps);
+        return;
+    }
 
     // Snapshot shared state.
     std::vector<TextBlock> blocks;
@@ -155,19 +160,48 @@ void Overlay::Paint(HWND hwnd) {
         status = status_;
     }
 
-    // Double-buffer to avoid flicker.
-    HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc, W, H);
-    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+    // 32-bpp top-down DIB. We draw the boxes/text on pure black (white text = luminance gives
+    // the text coverage), then bake per-pixel alpha in place and hand it to UpdateLayeredWindow.
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = W;
+    bi.bmiHeader.biHeight = -H;  // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+    if (!mem || !dib || !bits) {
+        if (dib) DeleteObject(dib);
+        if (mem) DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    HGDIOBJ oldBmp = SelectObject(mem, dib);
     HGDIOBJ stockFont = GetCurrentObject(mem, OBJ_FONT);
 
-    HBRUSH keyBrush = CreateSolidBrush(kKeyColor);
-    FillRect(mem, &client, keyBrush);
-    DeleteObject(keyBrush);
-
+    RECT full{0, 0, W, H};
     HBRUSH black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    FillRect(mem, &full, black);
     SetBkMode(mem, TRANSPARENT);
     SetTextColor(mem, RGB(255, 255, 255));
+
+    // mask = pixels covered by a translation box / status box (where the translucent black goes).
+    std::vector<uint8_t> mask(static_cast<size_t>(W) * H, 0);
+    auto markBox = [&](const RECT& b) {
+        const int l = std::clamp<int>(b.left, 0, W);
+        const int t = std::clamp<int>(b.top, 0, H);
+        const int r = std::clamp<int>(b.right, 0, W);
+        const int bo = std::clamp<int>(b.bottom, 0, H);
+        if (r <= l) return;
+        for (int y = t; y < bo; ++y) {
+            std::fill_n(&mask[static_cast<size_t>(y) * W + l], r - l, static_cast<uint8_t>(1));
+        }
+    };
 
     auto makeFont = [&](int px) {
         return CreateFontW(-px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -184,20 +218,32 @@ void Overlay::Paint(HWND hwnd) {
         const int boxW = std::max<int>(1, box.right - box.left);
         const int boxH = box.bottom - box.top;
 
-        // Largest font that fits the original box; if even the smallest overflows, grow the box downward.
         HFONT font = nullptr;
         int textH = 0;
-        for (int px = cfg_.maxFontPx; px >= cfg_.minFontPx; --px) {
+        if (cfg_.autoFontSize) {
+            // Auto size: largest font that fits the original box; if even the smallest
+            // overflows, grow the box downward.
+            for (int px = cfg_.maxFontPx; px >= cfg_.minFontPx; --px) {
+                font = makeFont(px);
+                SelectObject(mem, font);
+                RECT calc{0, 0, boxW, 0};
+                DrawTextW(mem, b.translated.c_str(), -1, &calc,
+                          DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
+                textH = calc.bottom - calc.top;
+                if (textH <= boxH || px == cfg_.minFontPx) break;
+                SelectObject(mem, stockFont);
+                DeleteObject(font);
+                font = nullptr;
+            }
+        } else {
+            // Manual size: use the fixed font size; the box grows if the text needs more room.
+            const int px = std::clamp(cfg_.fontPx, 6, 96);
             font = makeFont(px);
             SelectObject(mem, font);
             RECT calc{0, 0, boxW, 0};
             DrawTextW(mem, b.translated.c_str(), -1, &calc,
                       DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
             textH = calc.bottom - calc.top;
-            if (textH <= boxH || px == cfg_.minFontPx) break;
-            SelectObject(mem, stockFont);
-            DeleteObject(font);
-            font = nullptr;
         }
 
         if (textH > boxH) box.bottom = box.top + textH;
@@ -208,7 +254,7 @@ void Overlay::Paint(HWND hwnd) {
         }
         const int finalH = box.bottom - box.top;
 
-        FillRect(mem, &box, black);
+        markBox(box);
 
         RECT tr = box;
         tr.top += (finalH - textH) / 2;
@@ -226,18 +272,43 @@ void Overlay::Paint(HWND hwnd) {
         RECT calc{0, 0, 600, 0};
         DrawTextW(mem, status.c_str(), -1, &calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
         RECT sb{8, 8, 8 + (calc.right - calc.left) + 12, 8 + (calc.bottom - calc.top) + 8};
-        FillRect(mem, &sb, black);
+        markBox(sb);
         SetTextColor(mem, RGB(255, 120, 120));
         RECT st{sb.left + 6, sb.top + 4, sb.right - 6, sb.bottom - 4};
         DrawTextW(mem, status.c_str(), -1, &st, DT_WORDBREAK | DT_NOPREFIX);
+        SetTextColor(mem, RGB(255, 255, 255));
         SelectObject(mem, stockFont);
         DeleteObject(sf);
     }
 
-    BitBlt(hdc, 0, 0, W, H, mem, 0, 0, SRCCOPY);
+    // Bake premultiplied per-pixel alpha:
+    //   outside boxes -> alpha 0 (transparent, clicks pass through anyway)
+    //   inside boxes  -> black at bgOpacity, blended with white/red antialiased text on top.
+    const int boxAlpha = (std::clamp(cfg_.bgOpacityPct, 0, 100) * 255 + 50) / 100;
+    uint8_t* px = static_cast<uint8_t*>(bits);
+    const size_t n = static_cast<size_t>(W) * H;
+    for (size_t i = 0; i < n; ++i) {
+        uint8_t* p = px + i * 4;  // B, G, R, A
+        if (!mask[i]) {
+            p[0] = p[1] = p[2] = p[3] = 0;
+            continue;
+        }
+        const unsigned m = std::max({p[0], p[1], p[2]});
+        unsigned a = static_cast<unsigned>(boxAlpha) + ((255u - static_cast<unsigned>(boxAlpha)) * m) / 255u;
+        p[3] = static_cast<uint8_t>(std::min<unsigned>(a, 255u));
+        // RGB stays as drawn on black = already premultiplied (color * coverage).
+    }
+
+    RECT wr{};
+    GetWindowRect(hwnd, &wr);
+    POINT dst{wr.left, wr.top};
+    POINT src{0, 0};
+    SIZE size{W, H};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(hwnd, nullptr, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
 
     SelectObject(mem, oldBmp);
-    DeleteObject(bmp);
+    DeleteObject(dib);
     DeleteDC(mem);
     EndPaint(hwnd, &ps);
 }
