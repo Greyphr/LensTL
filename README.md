@@ -60,14 +60,29 @@ To use DeepL instead, set `provider = deepl` in `config.ini`, add your key under
 
 ## Install on another PC (no Visual Studio, Python, or preinstalled model needed)
 
+**Easiest: send the single installer `dist\LensTL_Setup_<version>.exe` (NSIS, Electron-installer style).**
+
+- The friend runs the setup exe (no admin needed to install; installs per-user to
+  `%LOCALAPPDATA%\Programs\LensTL`, creates Desktop + Start Menu shortcuts, registers in Settings > Apps with an
+  uninstaller). The offline model is bundled, so no model download is needed.
+- On the last page the installer starts **LensTL Launcher**. The launcher checks dependencies; if anything is
+  missing it shows `Missing: ... Click Setup / Repair to install.` and disables Start.
+- Click **Setup / Repair** → accept the UAC prompt (needed for the Chinese OCR language and VC++ runtime). It installs
+  the missing pieces (internet needed once), then the status becomes "Setup complete. Click Start to launch LensTL."
+- Uninstall later from Settings > Apps > LensTL, or the Start Menu "Uninstall LensTL" shortcut.
+
+Build the installer (requires NSIS — the script installs it with winget if it isn't present):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\make_installer.ps1 -Version 1.0.0
+```
+
+(If you'd rather not use an installer: zip the Release folder / use `dist\LensTL_portable.zip` — `Setup.bat` and the
+launcher's **Setup / Repair** button do the same dependency setup.)
+
 The built Release folder is self-contained for running: `LensTL.exe` and `LensTL_Launcher.exe` are compiled
 binaries with the **MSVC runtime linked statically**, so the target PC does not need Visual Studio, a compiler, or
-the Visual C++ redistributable for them. Copy the whole Release folder (or a zip of it) to the other PC, e.g.
-`C:\LensTL`, then either:
-
-- double-click **`Setup.bat`**, or
-- start **`LensTL_Launcher.exe`** — it checks dependencies and enables **Setup / Repair** whenever something is missing
-  (Start stays disabled until requirements are installed).
+the Visual C++ redistributable for them.
 
 The installer (`install_lensTl.ps1`, self-elevates via UAC) checks and installs:
 
@@ -124,6 +139,7 @@ Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU in
 | `launcher/launcher.cpp` | `LensTL_Launcher.exe`: Start/Stop window, app target selector, dependency check + Setup / Repair, system tray icon |
 | `installer/install_lensTl.ps1` | Dependency checker/installer (OCR language, VC++ runtime, Python + helper env + model) |
 | `installer/Setup.bat` | Double-click wrapper that runs the installer |
+| `installer/lensTL_installer.nsi` / `make_installer.ps1` | NSIS script + build script producing `dist\LensTL_Setup_<ver>.exe` |
 | `src/config.*` | Reads `config.ini` |
 | `src/capture.*` | Screenshot of the monitor/region |
 | `src/ocr.*` | Windows OCR wrapper, splits lines at large gaps |
