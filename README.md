@@ -24,7 +24,7 @@ appear. Text boxes are automatically sized/widened (or the font shrunk) so the E
 
 ## Install on another PC (single installer, no Visual Studio/Python needed)
 
-Send **`dist\LensTL_Setup_<version>.exe`** (current release: `LensTL_Setup_1.1.2.exe` on the GitHub Releases page).
+Send **`dist\LensTL_Setup_<version>.exe`** (current release: `LensTL_Setup_1.1.3.exe` on the GitHub Releases page).
 
 1. Run the setup exe — no admin needed to install. It installs per-user to `%LOCALAPPDATA%\Programs\LensTL`,
    creates Desktop + Start Menu shortcuts, registers **LensTL** in Settings > Apps (with an uninstaller), and
@@ -80,7 +80,7 @@ Outputs in `build\Release`: `LensTL.exe`, `LensTL_Launcher.exe`, `helper\` scrip
 Build the installer (NSIS; the script installs it via winget if missing):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File installer\make_installer.ps1 -Version 1.1.2
+powershell -ExecutionPolicy Bypass -File installer\make_installer.ps1 -Version 1.1.3
 ```
 
 This stages `build\Release` (exes, scripts, model + tokenizer, README; **not** `.venv`) and writes
