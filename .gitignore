@@ -9,6 +9,7 @@ helper/model/
 helper/tokenizer/
 helper/model-*/
 helper/tokenizer-*/
+helper/whisper-*/
 __pycache__/
 *.pyc
 .vs/

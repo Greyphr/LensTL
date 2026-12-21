@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ctranslate2
 import transformers
 
+import subtitles
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 HOST = "127.0.0.1"
@@ -102,13 +104,31 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path.rstrip("/") == "/health":
+        path = self.path.split("?")[0].rstrip("/")
+        if path == "/health":
             self._send(200, b"ok", "text/plain")
+        elif path == "/subtitles/latest":
+            self._send(200, subtitles.service.latest())
         else:
             self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path.rstrip("/") != "/translate":
+        path = self.path.split("?")[0].rstrip("/")
+        if path == "/subtitles/start":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                lang = str(body.get("lang") or body.get("source_lang") or "zh")
+                subtitles.service.start(lang)
+                self._send(200, {"ok": True})
+            except Exception as e:
+                self._send(400, {"error": f"bad request: {e}"})
+            return
+        if path == "/subtitles/stop":
+            subtitles.service.stop()
+            self._send(200, {"ok": True})
+            return
+        if path != "/translate":
             self._send(404, {"error": "not found"})
             return
         try:

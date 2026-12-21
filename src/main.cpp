@@ -57,6 +57,7 @@ struct LaunchArgs {
     int fontPx = -1;
     int bgOpacity = -1;
     int scanMs = -1;
+    int subtitles = -1;
     std::wstring source;
     std::wstring hkToggle;
     std::wstring hkRefresh;
@@ -102,6 +103,7 @@ LaunchArgs ParseLaunchArgs() {
             else if (ParseIntArg(a, L"--font-px=", v)) out.fontPx = v;
             else if (ParseIntArg(a, L"--bg-opacity=", v)) out.bgOpacity = v;
             else if (ParseIntArg(a, L"--scan-ms=", v)) out.scanMs = v;
+            else if (ParseIntArg(a, L"--subtitles=", v)) out.subtitles = v;
         }
     }
     LocalFree(argv);
@@ -123,6 +125,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (args.fontPx > 0) cfg.fontPx = std::clamp(args.fontPx, 6, 96);
     if (args.bgOpacity >= 0) cfg.bgOpacityPct = std::clamp(args.bgOpacity, 0, 100);
     if (args.scanMs > 0) cfg.scanIntervalMs = std::clamp(args.scanMs, 50, 2000);
+    if (args.subtitles >= 0) cfg.subtitles = args.subtitles != 0;
     if (!args.hkToggle.empty()) cfg.hkToggle = ParseHotkeyString(args.hkToggle, cfg.hkToggle);
     if (!args.hkRefresh.empty()) cfg.hkRefresh = ParseHotkeyString(args.hkRefresh, cfg.hkRefresh);
     if (!args.hkQuit.empty()) cfg.hkQuit = ParseHotkeyString(args.hkQuit, cfg.hkQuit);
@@ -160,7 +163,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     Translator translator(cfg.Endpoint(), useDeepL ? cfg.deeplKey : std::wstring(),
-                          cfg.deeplSource, cfg.deeplTarget);
+                          cfg.deeplSource, cfg.deeplTarget, cfg.localEndpoint);
 
     HICON appIcon = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED));
 

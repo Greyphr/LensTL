@@ -83,6 +83,15 @@ void Overlay::SetStatus(const std::wstring& status) {
     if (hwnd_) PostMessageW(hwnd_, REFRESH_MSG, 0, 0);
 }
 
+void Overlay::SetSubtitle(const std::wstring& text) {
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (subtitle_ == text) return;
+        subtitle_ = text;
+    }
+    if (hwnd_) PostMessageW(hwnd_, REFRESH_MSG, 0, 0);
+}
+
 void Overlay::SetBounds(const RECT& screenRect) {
     if (screenRect.right <= screenRect.left || screenRect.bottom <= screenRect.top) return;
     {
@@ -178,11 +187,13 @@ void Overlay::Paint(HWND hwnd) {
     std::vector<TextBlock> blocks;
     POINT origin;
     std::wstring status;
+    std::wstring subtitle;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         blocks = blocks_;
         origin = origin_;
         status = status_;
+        subtitle = subtitle_;
     }
 
     BITMAPINFO bi{};
@@ -350,6 +361,35 @@ void Overlay::Paint(HWND hwnd) {
         RECT st{sb.left + 6, sb.top + 4, sb.right - 6, sb.bottom - 4};
         DrawTextW(mem, status.c_str(), -1, &st, DT_WORDBREAK | DT_NOPREFIX);
         SetTextColor(mem, RGB(255, 255, 255));
+        SelectObject(mem, stockFont);
+        DeleteObject(sf);
+    }
+
+    // Auto-generated subtitle: bottom-center box, wrapped if needed.
+    if (!subtitle.empty()) {
+        const int maxW = std::max<int>(120, W - 64);
+        HFONT sf = makeFont(26);
+        SelectObject(mem, sf);
+        RECT calc{0, 0, 0, 0};
+        DrawTextW(mem, subtitle.c_str(), -1, &calc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        int tw = calc.right - calc.left;
+        int th = calc.bottom - calc.top;
+        if (tw > maxW) {
+            RECT c2{0, 0, maxW, 0};
+            DrawTextW(mem, subtitle.c_str(), -1, &c2, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            th = c2.bottom - c2.top;
+            tw = maxW;
+        }
+        const int padX = 14, padY = 10;
+        const int bw = std::min<int>(W - 8, tw + padX * 2);
+        const int bh = th + padY * 2;
+        const int bx = std::max<int>(0, (W - bw) / 2);
+        const int by = std::max<int>(0, H - bh - 36);
+        RECT sb{bx, by, bx + bw, by + bh};
+        markBox(sb);
+        RECT tr{bx + padX, by + padY, bx + padX + tw, by + padY + th};
+        SetTextColor(mem, RGB(255, 255, 255));
+        DrawTextW(mem, subtitle.c_str(), -1, &tr, DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
         SelectObject(mem, stockFont);
         DeleteObject(sf);
     }

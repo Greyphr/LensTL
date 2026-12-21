@@ -44,4 +44,13 @@ for suffix, name in MODELS.items():
     print("Saving tokenizer ...", flush=True)
     transformers.AutoTokenizer.from_pretrained(name).save_pretrained(tokenizer_dir)
 
+# Auto subtitles: faster-whisper model (multilingual speech -> English). Already in CTranslate2 format.
+whisper_dir = os.path.join(HERE, "whisper-base")
+if not os.path.isfile(os.path.join(whisper_dir, "model.bin")):
+    from huggingface_hub import snapshot_download
+
+    repo = os.environ.get("LENSTL_WHISPER_REPO", "Systran/faster-whisper-base")
+    print(f"Downloading {repo} ...", flush=True)
+    snapshot_download(repo_id=repo, local_dir=whisper_dir)
+
 print("Done. You can now start the helper (see run_lensTL.bat).")

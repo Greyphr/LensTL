@@ -47,7 +47,7 @@ Copy-Item (Join-Path $repo 'README.md') (Join-Path $stage 'README.md') -Force
 foreach ($f in 'server.py', 'requirements.txt', 'setup_model.py', 'setup_helper.bat') {
     Copy-Item (Join-Path $release "helper\$f") (Join-Path $stage "helper\$f") -Force
 }
-foreach ($d in 'model', 'tokenizer', 'model-ja', 'tokenizer-ja', 'model-de', 'tokenizer-de', 'model-ru', 'tokenizer-ru') {
+foreach ($d in 'model', 'tokenizer', 'model-ja', 'tokenizer-ja', 'model-de', 'tokenizer-de', 'model-ru', 'tokenizer-ru', 'whisper-base') {
     $src = Join-Path $release "helper\$d"
     if (-not (Test-Path $src)) { throw "Missing $src (build the helper model first)" }
     Copy-Item $src (Join-Path $stage "helper\$d") -Recurse -Force

@@ -38,6 +38,9 @@ struct Config {
     int fontPx = 20;
     int bgOpacityPct = 75;
 
+    // [subtitles] auto-generate English subtitles from audio output (speech recognition).
+    bool subtitles = false;
+
     Hotkey hkToggle{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'T'};
     Hotkey hkRefresh{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R'};
     Hotkey hkQuit{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q'};

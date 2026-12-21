@@ -198,6 +198,46 @@ void Pipeline::Run() {
     std::vector<uint8_t> lastGrid;
     bool targetActive = false;
 
+    // Auto subtitles: audio -> speech recognition -> English subtitle bar, shown only when no on-screen
+    // OCR translation is active (so a video with its own subtitles keeps using the OCR translation).
+    bool subStarted = false;
+    std::wstring shownSubtitle;
+    auto lastSubStart = std::chrono::steady_clock::time_point{};
+    auto lastSubPoll = std::chrono::steady_clock::time_point{};
+    auto lastOcrChange = std::chrono::steady_clock::time_point{};
+    auto updateSubtitles = [&]() {
+        if (!cfg_.subtitles) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!subStarted) {
+            if (now - lastSubStart < std::chrono::seconds(2)) return;
+            lastSubStart = now;
+            std::wstring lang = SourceCode(cfg_.lang);
+            for (auto& c : lang) c = static_cast<wchar_t>(towlower(c));
+            std::wstring err;
+            if (translator_.StartSubtitles(lang, err)) {
+                subStarted = true;
+                DebugLog(L"Subtitles started (" + lang + L")");
+            } else {
+                DebugLog(L"Subtitles start failed: " + err);
+            }
+            return;
+        }
+        if (now - lastSubPoll < std::chrono::milliseconds(250)) return;
+        lastSubPoll = now;
+        int seq = 0, age = -1;
+        std::wstring text, err;
+        if (!translator_.FetchSubtitle(seq, text, age, err)) return;
+        const bool ocrActive = (now - lastOcrChange) < std::chrono::milliseconds(2500);
+        const bool targetOk = !targetHwnd_ || targetActive;
+        std::wstring show;
+        if (!text.empty() && age >= 0 && age < 6000 && !ocrActive && enabled_ && targetOk) show = text;
+        if (show != shownSubtitle) {
+            shownSubtitle = show;
+            overlay_.SetSubtitle(show);
+            DebugLog(show.empty() ? std::wstring(L"Subtitle hidden") : (L"Subtitle: " + show));
+        }
+    };
+
     // Adaptive scan pacing: wait only for whatever is left of scanIntervalMs after the previous
     // iteration's work (OCR/translation), so slow frames don't add an extra fixed delay.
     auto nextScan = std::chrono::steady_clock::now();
@@ -210,6 +250,7 @@ void Pipeline::Run() {
         }
         if (stop_) break;
         nextScan = std::chrono::steady_clock::now() + std::chrono::milliseconds(scanMs);
+        updateSubtitles();
 
         if (targetHwnd_) {
             RECT base{}, area{};
@@ -346,6 +387,8 @@ void Pipeline::Run() {
             blocks[i].sig = SampleRegion(frame, blocks[i].rect, 3);
         }
         current = std::move(blocks);
+        if (!current.empty()) lastOcrChange = std::chrono::steady_clock::now();
         Publish(current);
     }
+    if (subStarted) translator_.StopSubtitles();
 }

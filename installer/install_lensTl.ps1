@@ -67,6 +67,15 @@ function Test-ExtraModels {
     return $true
 }
 
+function Test-SubtitleModel {
+    return (Test-Path (Join-Path $HelperDir 'whisper-base\model.bin'))
+}
+
+function Test-SubtitleDeps {
+    $sp = Join-Path $VenvDir 'Lib\site-packages'
+    return ((Test-Path (Join-Path $sp 'faster_whisper')) -and (Test-Path (Join-Path $sp 'soundcard')))
+}
+
 function Test-VcRuntime {
     foreach ($f in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
         if (-not (Test-Path (Join-Path $env:WINDIR "System32\$f"))) { return $false }
@@ -212,6 +221,8 @@ if ($CheckOnly) {
     Report (Test-OcrInstalled) 'Chinese (Simplified) Windows OCR language' 'needs admin: Add-WindowsCapability Language.OCR~~~zh-CN'
     foreach ($l in $ExtraOcr) { Report (Test-ExtraOcr $l) "$($l.Name) Windows OCR language" 'run Setup' }
     Report (Test-ExtraModels) 'Japanese, German and Russian models' 'setup_model.py'
+    Report (Test-SubtitleDeps) 'Auto subtitle packages (faster-whisper, soundcard)' 'pip install requirements.txt'
+    Report (Test-SubtitleModel) 'Auto subtitle Whisper model' 'setup_model.py'
     Report (Test-VcRuntime) 'Microsoft Visual C++ runtime (x64)' 'vc_redist.x64.exe'
     Report (Test-HelperEnv) 'Offline helper (Python venv + packages + model)' 'Python + pip requirements + setup_model.py'
     Report ((Test-Path (Join-Path $AppDir 'LensTL.exe')) -and (Test-Path (Join-Path $HelperDir 'server.py'))) 'LensTL program files' 'run from the extracted LensTL folder'
@@ -292,6 +303,11 @@ if ($helperOk) {
         if ($LASTEXITCODE -ne 0) { $helperOk = $false }
     } catch { $helperOk = $false }
 }
+if ($helperOk -and -not (Test-SubtitleDeps)) {
+    Log 'Installing auto subtitle packages (faster-whisper, soundcard)...'
+    & $VenvPy -m pip install -r (Join-Path $HelperDir 'requirements.txt')
+    if ($LASTEXITCODE -ne 0) { Log 'Subtitle packages: pip install failed.' Red; $failed = $true }
+}
 if ($helperOk) {
     Log 'Helper: Python environment, packages and model are already installed.' Green
 } else {
@@ -314,8 +330,8 @@ if ($helperOk) {
 }
 
 # 4. Models for the extra languages (setup_model.py skips the ones already there)
-if (-not $failed -and -not (Test-ExtraModels)) {
-    Log 'Downloading the Japanese, German and Russian models...'
+if (-not $failed -and ((-not (Test-ExtraModels)) -or (-not (Test-SubtitleModel)))) {
+    Log 'Downloading missing translation / subtitle models...'
     Push-Location $HelperDir
     try {
         & $VenvPy (Join-Path $HelperDir 'setup_model.py')

@@ -40,6 +40,7 @@ constexpr int kIdHkQuit = 4034;
 constexpr int kIdTabMain = 4041;
 constexpr int kIdTabHotkeys = 4042;
 constexpr int kIdLangCombo = 4050;
+constexpr int kIdSubs = 4051;
 
 constexpr UINT kHotkeyStartId = 0x4C01;
 constexpr UINT kHotkeyStopId = 0x4C02;
@@ -84,6 +85,8 @@ HWND g_lblFont = nullptr;
 HWND g_lblOpacity = nullptr;
 HWND g_hint = nullptr;
 HWND g_langCombo = nullptr;
+HWND g_chkSubs = nullptr;
+bool g_subtitles = false;
 
 struct Language {
     const wchar_t* code;
@@ -197,8 +200,9 @@ struct DepStatus {
     bool ocr = false;
     bool vcRuntime = false;
     bool helperEnv = false;
+    bool subtitleDeps = true;
 
-    bool AllOk() const { return appFiles && ocr && vcRuntime && helperEnv; }
+    bool AllOk() const { return appFiles && ocr && vcRuntime && helperEnv && subtitleDeps; }
 
     std::wstring MissingList() const {
         std::wstring s;
@@ -210,6 +214,7 @@ struct DepStatus {
         if (!ocr) add((std::wstring(kLanguages[g_lang].name) + L" OCR language").c_str());
         if (!vcRuntime) add(L"VC++ runtime");
         if (!helperEnv) add(L"helper (Python/model)");
+        if (!subtitleDeps) add(L"subtitle packages");
         return s;
     }
 };
@@ -247,6 +252,9 @@ DepStatus CheckDependencies() {
     }
     d.helperEnv = pkgs && DirExists(Join(helper, std::wstring(L"model") + lang.modelSuffix)) &&
                   DirExists(Join(helper, std::wstring(L"tokenizer") + lang.modelSuffix));
+    if (g_subtitles) {
+        d.subtitleDeps = DirExists(Join(site, L"faster_whisper")) && DirExists(Join(site, L"soundcard"));
+    }
     return d;
 }
 
@@ -456,6 +464,7 @@ void LoadSettings() {
     g_autoFont = GetPrivateProfileIntW(L"display", L"auto_font", 1, ini.c_str()) != 0;
     g_fontPx = std::clamp<int>(GetPrivateProfileIntW(L"display", L"font_px", 20, ini.c_str()), 10, 48);
     g_bgOpacity = std::clamp<int>(GetPrivateProfileIntW(L"display", L"bg_opacity", 75, ini.c_str()), 0, 100);
+    g_subtitles = GetPrivateProfileIntW(L"subtitles", L"enabled", 0, ini.c_str()) != 0;
 
     wchar_t code[8] = {};
     GetPrivateProfileStringW(L"display", L"language", L"zh", code, 8, ini.c_str());
@@ -483,6 +492,7 @@ void SaveSettings() {
     WritePrivateProfileStringW(L"display", L"font_px", std::to_wstring(g_fontPx).c_str(), ini.c_str());
     WritePrivateProfileStringW(L"display", L"bg_opacity", std::to_wstring(g_bgOpacity).c_str(), ini.c_str());
     WritePrivateProfileStringW(L"display", L"language", kLanguages[g_lang].code, ini.c_str());
+    WritePrivateProfileStringW(L"subtitles", L"enabled", g_subtitles ? L"1" : L"0", ini.c_str());
     WritePrivateProfileStringW(L"hotkeys", L"start", g_hkStart.c_str(), ini.c_str());
     WritePrivateProfileStringW(L"hotkeys", L"stop", g_hkStop.c_str(), ini.c_str());
     WritePrivateProfileStringW(L"hotkeys", L"toggle", g_hkToggle.c_str(), ini.c_str());
@@ -627,9 +637,10 @@ void RefreshUi() {
     if (g_btnRefresh) EnableWindow(g_btnRefresh, stopped);
     if (g_langCombo) EnableWindow(g_langCombo, stopped);
     if (g_chkAuto) EnableWindow(g_chkAuto, stopped);
+    if (g_chkSubs) EnableWindow(g_chkSubs, stopped);
     if (g_sliderFont) EnableWindow(g_sliderFont, stopped && !g_autoFont);
     if (g_sliderOpacity) EnableWindow(g_sliderOpacity, stopped);
-    for (HWND c : {g_btnStart, g_btnStop, g_btnSetup, g_btnRefresh, g_chkAuto, g_combo, g_langCombo,
+    for (HWND c : {g_btnStart, g_btnStop, g_btnSetup, g_btnRefresh, g_chkAuto, g_chkSubs, g_combo, g_langCombo,
                    g_sliderFont, g_sliderOpacity}) {
         if (c) InvalidateRect(c, nullptr, TRUE);
     }
@@ -723,6 +734,7 @@ void DoLaunchLensTL() {
     cmd += L" --font-px=" + std::to_wstring(g_fontPx);
     cmd += L" --bg-opacity=" + std::to_wstring(g_bgOpacity);
     cmd += L" --scan-ms=80";
+    cmd += L" --subtitles=" + std::wstring(g_subtitles ? L"1" : L"0");
     cmd += L" --source=" + std::wstring(kLanguages[g_lang].code);
     cmd += L" --hk-toggle=" + g_hkToggle;
     cmd += L" --hk-refresh=" + g_hkRefresh;
@@ -975,14 +987,15 @@ void DrawOwnerControl(const DRAWITEMSTRUCT* dis) {
         return;
     }
 
-    if (id == kIdAutoFont) {
+    if (id == kIdAutoFont || id == kIdSubs) {
+        const bool checked = (id == kIdAutoFont) ? g_autoFont : g_subtitles;
         FillRect(dc, &rc, g_bgBrush);
         const int box = 14;
         const int top = rc.top + (rc.bottom - rc.top - box) / 2;
         RECT b{rc.left + 1, top, rc.left + 1 + box, top + box};
-        FillRoundRect(dc, b, disabled ? RGB(40, 42, 46) : (g_autoFont ? kColAccent : kColAlt),
-                      disabled ? kColBorder : (g_autoFont ? kColAccent : RGB(100, 103, 110)), 6);
-        if (g_autoFont) {
+        FillRoundRect(dc, b, disabled ? RGB(40, 42, 46) : (checked ? kColAccent : kColAlt),
+                      disabled ? kColBorder : (checked ? kColAccent : RGB(100, 103, 110)), 6);
+        if (checked) {
             HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
             HGDIOBJ op = SelectObject(dc, pen);
             const int cx = (b.left + b.right) / 2;
@@ -993,11 +1006,12 @@ void DrawOwnerControl(const DRAWITEMSTRUCT* dis) {
             SelectObject(dc, op);
             DeleteObject(pen);
         }
+        wchar_t text[160] = {};
+        GetWindowTextW(dis->hwndItem, text, 160);
         RECT tr = rc;
         tr.left = b.right + 7;
         SetTextColor(dc, disabled ? kColDisabled : kColText);
-        DrawTextW(dc, L"Auto-fit font to the text box", -1, &tr,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DrawTextW(dc, text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         if (oldFont) SelectObject(dc, oldFont);
         return;
     }
@@ -1202,6 +1216,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                             32, kCmdStop, g_fontNormal));
             g_btnSetup = addMain(MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_OWNERDRAW | WS_TABSTOP, 0, 284,
                                              272, 128, 32, kCmdSetup, g_fontNormal));
+            g_chkSubs = addMain(MakeControl(hwnd, L"BUTTON", L"Auto subtitles from audio (speech to English)",
+                                            BS_OWNERDRAW | WS_TABSTOP, 0, 28, 316, 384, 18, kIdSubs, g_fontSmall));
 
             // ---- Hotkeys tab ----
             struct HkRow {
@@ -1239,7 +1255,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                  L"LensTL follows the selected app window: the overlay only appears while that app is "
                                  L"in front and moves with it. Choose Full screen to cover the whole monitor. "
                                  L"Close this window to keep LensTL running in the system tray.",
-                                 SS_LEFT, 0, 20, 324, 400, 66, 0, g_fontSmall);
+                                 SS_LEFT, 0, 20, 348, 400, 66, 0, g_fontSmall);
 
             for (HWND c : g_hotkeyPage) {
                 if (c) ShowWindow(c, SW_HIDE);
@@ -1339,13 +1355,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 return 0;
             }
-            if (id == kIdAutoFont) {
+            if (id == kIdAutoFont || id == kIdSubs) {
                 if (HIWORD(wParam) == BN_CLICKED) {
-                    g_autoFont = !g_autoFont;
+                    if (id == kIdAutoFont) g_autoFont = !g_autoFont;
+                    else g_subtitles = !g_subtitles;
                     UpdateSettingLabels();
                     SaveSettings();
+                    if (g_state == State::Stopped) {
+                        std::wstring reason;
+                        SetStatus(SetupReady(&reason) ? L"Stopped. Click Start to launch LensTL." : reason);
+                    }
                     RefreshUi();
                     if (g_chkAuto) InvalidateRect(g_chkAuto, nullptr, TRUE);
+                    if (g_chkSubs) InvalidateRect(g_chkSubs, nullptr, TRUE);
                 }
                 return 0;
             }
@@ -1498,8 +1520,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // Fixed-size window (client 440 x 400).
-    RECT rc{0, 0, 440, 400};
+    // Fixed-size window (client 440 x 424).
+    RECT rc{0, 0, 440, 424};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     const int w = rc.right - rc.left;

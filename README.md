@@ -29,6 +29,10 @@ translator returns unchanged is not covered.
 - **Chinese-only OCR filter** — English lines, icons and line look-alikes are ignored; short English names inside
   Chinese sentences are kept.
 - **Translation memory** — translations are saved next to the exe and reused instantly across runs.
+- **Auto subtitles from audio (experimental)** — if a video/media player/web page has no on-screen subtitles, LensTL
+  can listen to the PC's audio output (WASAPI loopback), transcribe speech with Whisper and show English subtitles
+  at the bottom of the overlay. Works with any player or browser; pick the player/browser in **Show translations
+  over** to keep subtitles over that window, or Full screen.
 - **Low latency** — 80 ms adaptive screen polling, greedy helper decoding, parallel CPU threads.
 - **Easy install** — single installer with bundled model; one-time **Setup / Repair** installs Chinese OCR, VC++
   runtime and Python helper packages. Older Windows 10 builds (pre-2004) are supported via a capture fallback.
@@ -78,8 +82,9 @@ The exes are unsigned, so SmartScreen may say "Windows protected your PC" → **
    `vc_redist.x64.exe` and installs silently. (LensTL's own exes link the MSVC runtime statically.)
 3. **Python 3 + offline helper**: uses an existing Python, or installs Python 3.12 (winget, fallback python.org
    installer); creates `helper\.venv`, installs `helper\requirements.txt` (`ctranslate2`, `transformers`,
-   `sentencepiece`, `torch`), and runs `helper\setup_model.py` for any missing language model/tokenizer
-   (`helper\model`, `model-ja`, `model-de`, `model-ru` + matching `tokenizer*` folders).
+   `sentencepiece`, `torch`, `faster-whisper`, `soundcard`), and runs `helper\setup_model.py` for any missing
+   language model/tokenizer (`helper\model`, `model-ja`, `model-de`, `model-ru` + matching `tokenizer*` folders)
+   and the auto-subtitle Whisper model (`helper\whisper-base`).
 4. Creates `config.ini` from `config.example.ini` if missing.
 
 Progress is written to `install_log.txt` next to the exes. To only see what is missing without installing anything:
@@ -137,6 +142,13 @@ hotkey).
   font size) and wraps only if still too long. Uncheck to use the fixed **Font size** slider (10–48 px); the box
   grows horizontally/vertically as needed so text is never clipped.
 - **Background opacity** (0–100%, default 75%) — translucent black background behind the text.
+- **Auto subtitles from audio (speech to English)** — when checked, the helper captures the default audio output
+  (loopback), transcribes speech in the selected **Language** with `faster-whisper` (`base` model, bundled in
+  `helper\whisper-base` by Setup) and translates it to English. The subtitle line is drawn bottom-center of the
+  overlay (target app window or full screen) and stays for ~6 seconds. If on-screen text is being translated by OCR
+  (e.g. the video already has Chinese subtitles), the OCR translation takes priority and audio subtitles are hidden
+  until the screen has had no OCR text changes for 2.5 seconds. Requires the `faster-whisper` + `soundcard`
+  packages (installed by **Setup / Repair**; `requirements.txt`) and an active audio output device.
 
 Launcher settings are saved in `launcher.ini` next to the exe and passed to LensTL via
 `--auto-font=<0|1> --font-px=<px> --bg-opacity=<pct> --scan-ms=80 --hk-toggle=... --hk-refresh=... --hk-quit=...`.
@@ -203,7 +215,8 @@ Translator  ->  LensTL_memory_*.tsv (saved translations, instant)
 | `src/grouping.*` | Merges stacked lines into one paragraph before translating |
 | `src/translator.*` | HTTP client (local helper or DeepL) with batching and cache |
 | `src/memory_store.h` | Loads/saves persistent translation memory (`LensTL_memory_*.tsv`) |
-| `helper/server.py` | Offline translation server (localhost, CTranslate2 + Opus-MT) |
+| `helper/server.py` | Offline translation server (localhost, CTranslate2 + Opus-MT) + subtitle endpoints |
+| `helper/subtitles.py` | Auto subtitle generator: WASAPI loopback audio → faster-whisper speech-to-English |
 | `helper/setup_model.py` | One-time model download + conversion |
 | `src/overlay.*` | The transparent overlay window, per-pixel alpha drawing, text layout/wrapping |
 | `src/pipeline.*` | Worker thread tying everything together (incl. following a target window) |
@@ -254,6 +267,11 @@ Key design points:
   single non-look-alike Chinese character, the filter can let it through (e.g. "Start Game" → 戊 → "E.").
 - **Translation memory:** each `LensTL_memory_*.tsv` grows up to 50,000 entries and is then cleared automatically;
   delete the file next to `LensTL.exe` to reset saved translations. Empty translations are not saved.
+- **Auto subtitles:** experimental — audio is processed in ~3.5 s chunks, so subtitles appear a few seconds after
+  speech and may miss very short phrases; accuracy depends on the small `base` Whisper model and background
+  music/noise. It captures system audio output (not microphone) from the default speaker; subtitles are hidden
+  while OCR translations are active. Set `LENSTL_SUB_CHUNK_SEC` / `LENSTL_WHISPER_MODEL` in the helper environment
+  to tune.
 - **German filtering:** because German and English share the Latin alphabet, English text on screen is still sent
   to the German→English model; it is only hidden if the model returns it unchanged (same letters/numbers ignoring
   case and punctuation). Slightly altered English output could still be shown. `min_cjk_chars` is not used for

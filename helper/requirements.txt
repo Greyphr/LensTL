@@ -2,3 +2,5 @@ ctranslate2
 transformers
 sentencepiece
 torch
+faster-whisper
+soundcard

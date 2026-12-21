@@ -43,8 +43,16 @@ std::filesystem::path MemoryFile(bool local, const std::wstring& source, const s
 }  // namespace
 
 Translator::Translator(const std::wstring& endpoint, const std::wstring& apiKey,
-                       const std::wstring& sourceLang, const std::wstring& targetLang)
+                       const std::wstring& sourceLang, const std::wstring& targetLang,
+                       const std::wstring& localEndpoint)
     : endpoint_(endpoint), source_(sourceLang), target_(targetLang), local_(apiKey.empty()) {
+    subtitleBase_ = localEndpoint;
+    const std::wstring suffix = L"/translate";
+    if (subtitleBase_.size() >= suffix.size() &&
+        subtitleBase_.compare(subtitleBase_.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        subtitleBase_.resize(subtitleBase_.size() - suffix.size());
+    }
+    while (!subtitleBase_.empty() && subtitleBase_.back() == L'/') subtitleBase_.pop_back();
     if (!apiKey.empty()) {
         client_.DefaultRequestHeaders().TryAppendWithoutValidation(
             L"Authorization", winrt::hstring(L"DeepL-Auth-Key " + apiKey));
@@ -125,4 +133,50 @@ bool Translator::Translate(const std::vector<std::wstring>& in, std::vector<std:
         }
     }
     return true;
+}
+
+bool Translator::StartSubtitles(const std::wstring& lang, std::wstring& err) {
+    try {
+        JsonObject body;
+        body.SetNamedValue(L"lang", JsonValue::CreateStringValue(winrt::hstring(lang)));
+        HttpStringContent content(body.Stringify(), UnicodeEncoding::Utf8, L"application/json");
+        HttpResponseMessage resp =
+            client_.PostAsync(Uri(winrt::hstring(subtitleBase_ + L"/subtitles/start")), content).get();
+        const int status = static_cast<int>(resp.StatusCode());
+        if (status != 200) {
+            err = L"HTTP " + std::to_wstring(status);
+            return false;
+        }
+        return true;
+    } catch (winrt::hresult_error const& e) {
+        err = std::wstring(e.message().c_str());
+        return false;
+    }
+}
+
+void Translator::StopSubtitles() {
+    try {
+        HttpStringContent content(L"{}", UnicodeEncoding::Utf8, L"application/json");
+        client_.PostAsync(Uri(winrt::hstring(subtitleBase_ + L"/subtitles/stop")), content).get();
+    } catch (winrt::hresult_error const&) {
+    }
+}
+
+bool Translator::FetchSubtitle(int& seq, std::wstring& text, int& ageMs, std::wstring& err) {
+    try {
+        HttpResponseMessage resp = client_.GetAsync(Uri(winrt::hstring(subtitleBase_ + L"/subtitles/latest"))).get();
+        const int status = static_cast<int>(resp.StatusCode());
+        if (status != 200) {
+            err = L"HTTP " + std::to_wstring(status);
+            return false;
+        }
+        JsonObject root = JsonObject::Parse(resp.Content().ReadAsStringAsync().get());
+        seq = static_cast<int>(root.GetNamedNumber(L"seq", 0));
+        text = root.GetNamedString(L"text", L"").c_str();
+        ageMs = static_cast<int>(root.GetNamedNumber(L"age_ms", -1));
+        return true;
+    } catch (winrt::hresult_error const& e) {
+        err = std::wstring(e.message().c_str());
+        return false;
+    }
 }

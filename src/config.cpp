@@ -124,6 +124,8 @@ Config Config::Load(const std::wstring& path) {
     c.fontPx = std::clamp(GetInt(p, L"overlay", L"font_px", c.fontPx), 6, 96);
     c.bgOpacityPct = std::clamp(GetInt(p, L"overlay", L"bg_opacity", c.bgOpacityPct), 0, 100);
 
+    c.subtitles = GetInt(p, L"subtitles", L"enabled", c.subtitles ? 1 : 0) != 0;
+
     c.hkToggle = ParseHotkeyString(GetStr(p, L"hotkeys", L"toggle", L"CTRL+ALT+T"), c.hkToggle);
     c.hkRefresh = ParseHotkeyString(GetStr(p, L"hotkeys", L"refresh", L"CTRL+ALT+R"), c.hkRefresh);
     c.hkQuit = ParseHotkeyString(GetStr(p, L"hotkeys", L"quit", L"CTRL+ALT+Q"), c.hkQuit);
