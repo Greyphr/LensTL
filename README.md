@@ -5,6 +5,24 @@ text with Windows' built-in OCR, translates it (offline by default, or with Deep
 box with the English text over the original. When the page changes, old boxes disappear immediately and new ones
 appear. Text boxes are automatically sized/widened (or the font shrunk) so the English translation is never cut off.
 
+## Features
+
+- **Offline translation by default** — Chinese → English with Opus-MT via CTranslate2 on the CPU (no API key, keeps
+  the GPU free for the game); optional **DeepL** mode with your own API key.
+- **Overlay modes** — translate the whole monitor, or follow one selected application window (overlay moves/resizes
+  with it and only shows while that app is in the foreground).
+- **LensTL Launcher** — Start/Stop, **Setup / Repair** dependency installer, system tray, app target selector.
+- **Configurable global hotkeys** — Start (`CTRL+ALT+S`), Stop (`CTRL+ALT+X`), Toggle overlay (`CTRL+ALT+T`),
+  Force rescan (`CTRL+ALT+R`), Quit (`CTRL+ALT+Q`); edit them in the **Hotkeys** tab.
+- **Readable output** — auto-fit or manual font size, translucent background opacity slider, boxes widen/wrap so
+  English text is never clipped.
+- **Chinese-only OCR filter** — English lines, icons and line look-alikes are ignored; short English names inside
+  Chinese sentences are kept.
+- **Translation memory** — translations are saved next to the exe and reused instantly across runs.
+- **Low latency** — 80 ms adaptive screen polling, greedy helper decoding, parallel CPU threads.
+- **Easy install** — single installer with bundled model; one-time **Setup / Repair** installs Chinese OCR, VC++
+  runtime and Python helper packages. Older Windows 10 builds (pre-2004) are supported via a capture fallback.
+
 ## Requirements
 
 **To run (installed from the installer):**
@@ -24,7 +42,9 @@ appear. Text boxes are automatically sized/widened (or the font shrunk) so the E
 
 ## Install on another PC (single installer, no Visual Studio/Python needed)
 
-Send **`dist\LensTL_Setup_<version>.exe`** (current release: `LensTL_Setup_1.1.3.exe` on the GitHub Releases page).
+Download the latest installer from the GitHub Releases page
+(https://github.com/Greyphr/LensTL/releases/latest) — current release: **`LensTL_Setup_1.1.3.exe`**
+(local build output: `dist\LensTL_Setup_<version>.exe`; the installer is not committed to the repository).
 
 1. Run the setup exe — no admin needed to install. It installs per-user to `%LOCALAPPDATA%\Programs\LensTL`,
    creates Desktop + Start Menu shortcuts, registers **LensTL** in Settings > Apps (with an uninstaller), and
@@ -106,13 +126,16 @@ hotkey).
   grows horizontally/vertically as needed so text is never clipped.
 - **Background opacity** (0–100%, default 75%) — translucent black background behind the text.
 
-Settings are saved in `launcher.ini` next to the exe and passed to LensTL via
+Launcher settings are saved in `launcher.ini` next to the exe and passed to LensTL via
 `--auto-font=<0|1> --font-px=<px> --bg-opacity=<pct> --scan-ms=80 --hk-toggle=... --hk-refresh=... --hk-quit=...`.
 The launcher uses a fast 80 ms screen-check interval for low latency; `config.ini [capture] scan_interval_ms`
-(default 80) is used when starting `LensTL.exe` directly. The helper translates with greedy decoding
-(`LENSTL_BEAM_SIZE=1`) on up to 8 CPU threads (`LENSTL_THREADS`) for faster responses.
-They can also be set in `config.ini` under `[overlay]` (`auto_font_size`, `font_px`, `min_font_px`, `max_font_px`,
-`padding_px`, `bg_opacity`).
+(default 80) is used when starting `LensTL.exe` directly. Overlay defaults can also be set in `config.ini` under
+`[overlay]` (`auto_font_size`, `font_px`, `min_font_px`, `max_font_px`, `padding_px`, `bg_opacity`).
+
+The offline helper (`helper/server.py`) translates with greedy decoding by default and up to 8 CPU threads.
+Environment overrides: `LENSTL_BEAM_SIZE` (default `1`; `2` = slightly better quality, slower),
+`LENSTL_THREADS` (default `min(8, cpu_count)`), `LENSTL_PORT` (default `8765`),
+`LENSTL_DEVICE` (`cpu` default or `cuda`).
 
 **Hotkeys tab**
 Click a box and press the key combination you want (Esc / Backspace / Delete clears it). Hotkeys are saved in
@@ -144,10 +167,12 @@ not recognised by OCR, dropped, or failed to translate.
 
 ```
 ScreenCapture (GDI BitBlt)  ->  change detection  ->  OcrReader (Windows.Media.Ocr)
-      ->  GroupLines (merge lines into paragraphs)  ->  Translator (cached HTTP client)
-      ->  Overlay (click-through topmost layered window, translucent box + English text)
+      ->  ChineseParts (keep only Chinese parts)   ->  GroupLines (merge lines into paragraphs)
+      ->  Translator (memory + HTTP cache)         ->  Overlay (click-through layered window,
+                                                        translucent box + English text)
 
-Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU int8)   [default]
+Translator  ->  LensTL_memory_*.tsv (saved translations, instant)
+            ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU int8)   [default]
             ->  DeepL REST API                                                       [optional]
 ```
 
@@ -161,8 +186,10 @@ Translator  ->  helper/server.py (offline Opus-MT zh->en via CTranslate2, CPU in
 | `src/config.*` | Reads `config.ini`, parses hotkeys |
 | `src/capture.*` | Screenshot of the monitor/region |
 | `src/ocr.*` | Windows OCR wrapper, splits lines at large gaps |
+| `src/chinese_filter.h` | Keeps only the Chinese parts of OCR lines (drops English-only lines / look-alikes) |
 | `src/grouping.*` | Merges stacked lines into one paragraph before translating |
 | `src/translator.*` | HTTP client (local helper or DeepL) with batching and cache |
+| `src/memory_store.h` | Loads/saves persistent translation memory (`LensTL_memory_*.tsv`) |
 | `helper/server.py` | Offline translation server (localhost, CTranslate2 + Opus-MT) |
 | `helper/setup_model.py` | One-time model download + conversion |
 | `src/overlay.*` | The transparent overlay window, per-pixel alpha drawing, text layout/wrapping |
@@ -205,7 +232,10 @@ Key design points:
   screen change, depending on how much text is on screen). Splitting translation onto its own thread would let the
   next scan start while a request is in flight.
 - **OCR quality:** Windows OCR works best on clean, horizontal text. Small or stylised fonts may be missed or
-  misread (e.g. 开 → 分), and coloured backgrounds can reduce accuracy.
+  misread (e.g. 开 → 分), and coloured backgrounds can reduce accuracy. If OCR misreads an English-only label as a
+  single non-look-alike Chinese character, the filter can let it through (e.g. "Start Game" → 戊 → "E.").
+- **Translation memory:** `LensTL_memory_*.tsv` grows up to 50,000 entries and is then cleared automatically;
+  delete the file next to `LensTL.exe` to reset saved translations. Empty translations are not saved.
 - **Vertical Chinese text** and text over busy animated backgrounds will be unreliable.
 - **Exclusive fullscreen** games will not show the overlay. Use borderless/windowed fullscreen.
 - **Older Windows 10 builds (before 2004):** no `WDA_EXCLUDEFROMCAPTURE`, so the overlay is hidden briefly during
