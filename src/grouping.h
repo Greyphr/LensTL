@@ -3,4 +3,4 @@
 
 #include "types.h"
 
-std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines);
+std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines, bool spaced = false);

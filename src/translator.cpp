@@ -30,10 +30,13 @@ std::wstring StatusMessage(int status) {
 }
 
 // Next to LensTL.exe. Offline and DeepL (per target language) are remembered separately.
-std::filesystem::path MemoryFile(bool local, const std::wstring& target) {
+std::filesystem::path MemoryFile(bool local, const std::wstring& source, const std::wstring& target) {
     wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    const std::wstring name = local ? L"LensTL_memory_offline.tsv" : L"LensTL_memory_deepl_" + target + L".tsv";
+    // Chinese keeps the old file names. Other languages get their own, as Japanese shares characters with Chinese.
+    const std::wstring lang = (source == L"ZH" || source.empty()) ? L"" : L"_" + source;
+    const std::wstring name = local ? L"LensTL_memory_offline" + lang + L".tsv"
+                                    : L"LensTL_memory_deepl_" + target + lang + L".tsv";
     return std::filesystem::path(exe).parent_path() / name;
 }
 
@@ -47,7 +50,7 @@ Translator::Translator(const std::wstring& endpoint, const std::wstring& apiKey,
             L"Authorization", winrt::hstring(L"DeepL-Auth-Key " + apiKey));
     }
 
-    memoryFile_ = MemoryFile(local_, target_);
+    memoryFile_ = MemoryFile(local_, source_, target_);
     for (const auto& [src, text] : LoadMemory(memoryFile_)) {
         try {
             cache_[std::wstring(winrt::to_hstring(src))] = std::wstring(winrt::to_hstring(text));

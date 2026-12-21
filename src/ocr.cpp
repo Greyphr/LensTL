@@ -7,7 +7,7 @@
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
 
-#include "chinese_filter.h"
+#include "language_filter.h"
 
 using namespace winrt::Windows::Graphics::Imaging;
 using namespace winrt::Windows::Storage::Streams;
@@ -18,14 +18,15 @@ constexpr float SEGMENT_GAP_FACTOR = 1.5f;
 
 }  // namespace
 
-bool OcrReader::Init(const std::wstring& languageTag, std::wstring& err) {
+bool OcrReader::Init(const std::wstring& languageTag, Lang lang_in, std::wstring& err) {
+    lang_ = lang_in;
     try {
         winrt::Windows::Globalization::Language lang{winrt::hstring(languageTag)};
 
         if (!winrt::Windows::Media::Ocr::OcrEngine::IsLanguageSupported(lang)) {
             err = L"Windows OCR does not have language '" + languageTag + L"' installed.\n\n"
                   L"Install it via Settings > Time & language > Language & region > Add a language "
-                  L"(Chinese, Simplified) and make sure the optional features include "
+                  L"(the game's language) and make sure the optional features include "
                   L"'Optical character recognition'. Then restart this app.\n\nInstalled OCR languages: ";
             for (auto const& l : winrt::Windows::Media::Ocr::OcrEngine::AvailableRecognizerLanguages()) {
                 err += std::wstring(l.LanguageTag().c_str()) + L" ";
@@ -67,9 +68,9 @@ std::vector<::OcrLine> OcrReader::Read(const Frame& f) {
             std::vector<::OcrLine> words;
             float prevRight = 0.f, prevH = 0.f;
 
-            // Keep only the Chinese parts of each stretch of text.
+            // Keep only the game-language parts of each stretch of text.
             auto flush = [&] {
-                for (auto& part : ChineseParts(words)) out.push_back(std::move(part));
+                for (auto& part : SourceParts(words, lang_)) out.push_back(std::move(part));
                 words.clear();
             };
 

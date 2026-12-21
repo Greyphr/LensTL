@@ -3,6 +3,8 @@
 
 #include <string>
 
+#include "language.h"
+
 struct Hotkey {
     UINT mods = 0;
     UINT vk = 0;
@@ -24,6 +26,7 @@ struct Config {
     double changeThresholdPct = 0.1;
     int regionX = 0, regionY = 0, regionW = 0, regionH = 0;
 
+    Lang lang = Lang::Zh;
     std::wstring ocrLanguage = L"zh-Hans-CN";
     int minCjkChars = 1;
 
@@ -39,6 +42,8 @@ struct Config {
     Hotkey hkRefresh{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R'};
     Hotkey hkQuit{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q'};
 
+    // Switches OCR and translation to a language. For Chinese, config.ini values are kept.
+    void UseLanguage(Lang l);
     std::wstring Endpoint() const;
     static std::wstring DefaultPath();
     static Config Load(const std::wstring& path);

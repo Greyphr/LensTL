@@ -60,6 +60,14 @@ Hotkey ParseHotkeyString(const std::wstring& text, const Hotkey& fallback) {
     return hk.vk ? hk : fallback;
 }
 
+void Config::UseLanguage(Lang l) {
+    if (l != lang) {
+        ocrLanguage = OcrTag(l);
+        deeplSource = SourceCode(l);
+        lang = l;
+    }
+}
+
 std::wstring Config::Endpoint() const {
     if (provider == L"deepl") {
         return EndsWith(deeplKey, L":fx") ? L"https://api-free.deepl.com/v2/translate"
@@ -105,6 +113,8 @@ Config Config::Load(const std::wstring& path) {
 
     c.ocrLanguage = GetStr(p, L"ocr", L"language", c.ocrLanguage.c_str());
     c.minCjkChars = std::max(1, GetInt(p, L"ocr", L"min_cjk_chars", c.minCjkChars));
+
+    c.UseLanguage(ParseLang(GetStr(p, L"ocr", L"source", L"zh")));
 
     c.fontName = GetStr(p, L"overlay", L"font", c.fontName.c_str());
     c.minFontPx = std::clamp(GetInt(p, L"overlay", L"min_font_px", c.minFontPx), 6, 72);

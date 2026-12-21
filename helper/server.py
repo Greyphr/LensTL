@@ -1,7 +1,7 @@
 """
 LensTL offline translation helper.
 
-Runs a small HTTP server on 127.0.0.1 that translates Chinese -> English with a
+Runs a small HTTP server on 127.0.0.1 that translates Chinese, Japanese, German or Russian -> English with a
 CTranslate2-converted Marian (Opus-MT) model. LensTL.exe sends it the same JSON that
 the DeepL API uses, so no API key or internet connection is needed.
 
@@ -25,8 +25,6 @@ import ctranslate2
 import transformers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL_DIR = os.path.join(HERE, "model")
-TOKENIZER_DIR = os.path.join(HERE, "tokenizer")
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("LENSTL_PORT", "8765"))
@@ -37,25 +35,38 @@ COMPUTE_TYPE = "int8_float16" if DEVICE == "cuda" else "int8"
 
 # Marian models were trained on single sentences, so we translate sentence by sentence.
 SENTENCE_SPLIT = re.compile(r"(?<=[。！？!?…；;])")
+# German and Russian also end sentences with a period followed by a space.
+SPACED_SPLIT = re.compile(r"(?<=[!?…;])|(?<=\.)\s+")
+LANGUAGES = ("ZH", "JA", "DE", "RU")
 
-if not os.path.isdir(MODEL_DIR) or not os.path.isdir(TOKENIZER_DIR):
-    print("Model not found. Run setup_helper.bat first.", file=sys.stderr)
-    sys.exit(1)
-
-print(f"Loading model on {DEVICE} ({COMPUTE_TYPE}, {THREADS} threads)...", flush=True)
-translator = ctranslate2.Translator(
-    MODEL_DIR, device=DEVICE, intra_threads=THREADS, compute_type=COMPUTE_TYPE
-)
-tokenizer = transformers.AutoTokenizer.from_pretrained(TOKENIZER_DIR)
+print(f"Device: {DEVICE} ({COMPUTE_TYPE}, {THREADS} threads)", flush=True)
+models = {}  # language -> (translator, tokenizer), loaded on first use
 lock = threading.Lock()
 
 
-def split_sentences(text):
-    parts = [p.strip() for p in SENTENCE_SPLIT.split(text) if p.strip()]
+def load_model(lang):
+    if lang not in models:
+        suffix = "" if lang == "ZH" else "-" + lang.lower()
+        model_dir = os.path.join(HERE, "model" + suffix)
+        tokenizer_dir = os.path.join(HERE, "tokenizer" + suffix)
+        if not os.path.isdir(model_dir) or not os.path.isdir(tokenizer_dir):
+            raise RuntimeError(f"{lang} model not found, run Setup")
+        print(f"Loading {lang} model...", flush=True)
+        models[lang] = (
+            ctranslate2.Translator(model_dir, device=DEVICE, intra_threads=THREADS, compute_type=COMPUTE_TYPE),
+            transformers.AutoTokenizer.from_pretrained(tokenizer_dir),
+        )
+    return models[lang]
+
+
+def split_sentences(text, lang):
+    pattern = SPACED_SPLIT if lang in ("DE", "RU") else SENTENCE_SPLIT
+    parts = [p.strip() for p in pattern.split(text) if p.strip()]
     return parts or [text]
 
 
-def run_model(sentences):
+def run_model(sentences, lang):
+    translator, tokenizer = load_model(lang)
     sources = [tokenizer.convert_ids_to_tokens(tokenizer.encode(s)) for s in sentences]
     results = translator.translate_batch(sources, beam_size=BEAM_SIZE)
     out = []
@@ -65,17 +76,17 @@ def run_model(sentences):
     return out
 
 
-def translate(texts):
+def translate(texts, lang="ZH"):
     pieces, owner = [], []
     for i, t in enumerate(texts):
         if t.strip():
-            for p in split_sentences(t):
+            for p in split_sentences(t, lang):
                 pieces.append(p)
                 owner.append(i)
     outs = [""] * len(texts)
     if pieces:
         with lock:
-            translated = run_model(pieces)
+            translated = run_model(pieces, lang)
         for idx, tr in zip(owner, translated):
             outs[idx] = (outs[idx] + " " + tr).strip()
     return outs
@@ -106,21 +117,25 @@ class Handler(BaseHTTPRequestHandler):
             texts = body["text"]
             if isinstance(texts, str):
                 texts = [texts]
-            result = translate(texts)
+            lang = str(body.get("source_lang") or "ZH").upper()
+            if lang not in LANGUAGES:
+                raise ValueError(f"unsupported source_lang {lang}")
+            result = translate(texts, lang)
         except (KeyError, ValueError, TypeError) as e:
             self._send(400, {"error": f"bad request: {e}"})
             return
         except Exception as e:  # model/runtime problem
             self._send(500, {"error": str(e)})
             return
-        self._send(200, {"translations": [{"detected_source_language": "ZH", "text": t} for t in result]})
+        self._send(200, {"translations": [{"detected_source_language": lang, "text": t} for t in result]})
 
     def log_message(self, *args):  # keep the console quiet
         pass
 
 
 if __name__ == "__main__":
-    translate(["你好"])  # warm-up so the first real request is fast
+    if os.path.isdir(os.path.join(HERE, "model")):
+        translate(["你好"])  # warm-up so the first real request is fast
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Ready: http://{HOST}:{PORT}/translate", flush=True)
     try:

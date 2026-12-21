@@ -45,6 +45,28 @@ function Test-OcrInstalled {
     return $false
 }
 
+# Extra game languages: Windows capability tag and the folder names under Windows\OCR.
+$ExtraOcr = @(
+    @{ Name = 'Japanese'; Tag = 'ja-JP'; Dirs = 'ja', 'ja-jp' },
+    @{ Name = 'German';   Tag = 'de-DE'; Dirs = 'de-de', 'de' },
+    @{ Name = 'Russian';  Tag = 'ru-RU'; Dirs = 'ru', 'ru-ru' }
+)
+
+function Test-ExtraOcr($lang) {
+    foreach ($d in $lang.Dirs) {
+        if (Test-Path (Join-Path $env:WINDIR "OCR\$d")) { return $true }
+    }
+    return $false
+}
+
+function Test-ExtraModels {
+    foreach ($s in 'ja', 'de', 'ru') {
+        if (-not (Test-Path (Join-Path $HelperDir "model-$s\model.bin"))) { return $false }
+        if (-not (Test-Path (Join-Path $HelperDir "tokenizer-$s\tokenizer_config.json"))) { return $false }
+    }
+    return $true
+}
+
 function Test-VcRuntime {
     foreach ($f in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
         if (-not (Test-Path (Join-Path $env:WINDIR "System32\$f"))) { return $false }
@@ -188,6 +210,8 @@ if ($CheckOnly) {
         else { Write-Host "[MISSING] $name  ($hint)" -ForegroundColor Yellow; $script:missing++ }
     }
     Report (Test-OcrInstalled) 'Chinese (Simplified) Windows OCR language' 'needs admin: Add-WindowsCapability Language.OCR~~~zh-CN'
+    foreach ($l in $ExtraOcr) { Report (Test-ExtraOcr $l) "$($l.Name) Windows OCR language" 'run Setup' }
+    Report (Test-ExtraModels) 'Japanese, German and Russian models' 'setup_model.py'
     Report (Test-VcRuntime) 'Microsoft Visual C++ runtime (x64)' 'vc_redist.x64.exe'
     Report (Test-HelperEnv) 'Offline helper (Python venv + packages + model)' 'Python + pip requirements + setup_model.py'
     Report ((Test-Path (Join-Path $AppDir 'LensTL.exe')) -and (Test-Path (Join-Path $HelperDir 'server.py'))) 'LensTL program files' 'run from the extracted LensTL folder'
@@ -238,6 +262,16 @@ if (Test-OcrInstalled) {
     else { Log 'OCR: FAILED to install. Check internet / Windows Update and try again.' Red; $failed = $true }
 }
 
+foreach ($l in $ExtraOcr) {
+    if (Test-ExtraOcr $l) { Log "OCR: $($l.Name) is already installed." Green; continue }
+    Log "Installing $($l.Name) OCR language..." Yellow
+    foreach ($cap in "Language.Basic~~~$($l.Tag)~0.0.1.0", "Language.OCR~~~$($l.Tag)~0.0.1.0") {
+        try { Add-WindowsCapability -Online -Name $cap -ErrorAction Stop | Out-Null }
+        catch { Log "  WARNING: $($_.Exception.Message)" Yellow }
+    }
+    if (-not (Test-ExtraOcr $l)) { Log "OCR: $($l.Name) could not be confirmed. Run Setup again or restart Windows." Yellow }
+}
+
 # 2. VC++ runtime
 if (Test-VcRuntime) {
     Log 'VC++ runtime: already installed.' Green
@@ -277,6 +311,17 @@ if ($helperOk) {
         Log "Helper: FAILED - $($_.Exception.Message)" Red
         $failed = $true
     }
+}
+
+# 4. Models for the extra languages (setup_model.py skips the ones already there)
+if (-not $failed -and -not (Test-ExtraModels)) {
+    Log 'Downloading the Japanese, German and Russian models...'
+    Push-Location $HelperDir
+    try {
+        & $VenvPy (Join-Path $HelperDir 'setup_model.py')
+        if ($LASTEXITCODE -ne 0) { throw 'Model setup failed.' }
+    } catch { Log "Models: FAILED - $($_.Exception.Message)" Red; $failed = $true }
+    finally { Pop-Location }
 }
 
 if ($failed) {

@@ -5,13 +5,23 @@ text with Windows' built-in OCR, translates it (offline by default, or with Deep
 box with the English text over the original. When the page changes, old boxes disappear immediately and new ones
 appear. Text boxes are automatically sized/widened (or the font shrunk) so the English translation is never cut off.
 
+## Game languages
+
+Chinese, Japanese, German and Russian, all translated into English. Pick one under **Language** in the
+launcher (when running `LensTL.exe` directly without the launcher, set `[ocr] source = zh|ja|de|ru` in
+`config.ini`), then run **Setup / Repair** once to get the OCR packs and models (it installs all four languages).
+German uses the same letters as English, so English can't be filtered out before translating; text the
+translator returns unchanged is not covered.
+
 ## Features
 
-- **Offline translation by default** — Chinese → English with Opus-MT via CTranslate2 on the CPU (no API key, keeps
-  the GPU free for the game); optional **DeepL** mode with your own API key.
+- **Offline translation by default** — Chinese, Japanese, German and Russian → English with Opus-MT via CTranslate2
+  on the CPU (no API key, keeps the GPU free for the game); optional **DeepL** mode with your own API key.
+- **Language selector** — pick the game's language in the launcher (or `[ocr] source` in `config.ini`).
 - **Overlay modes** — translate the whole monitor, or follow one selected application window (overlay moves/resizes
   with it and only shows while that app is in the foreground).
-- **LensTL Launcher** — Start/Stop, **Setup / Repair** dependency installer, system tray, app target selector.
+- **LensTL Launcher** — dark-themed window with Main / Hotkeys tabs, Start/Stop, **Setup / Repair** dependency
+  installer, system tray, app target selector and language selector.
 - **Configurable global hotkeys** — Start (`CTRL+ALT+S`), Stop (`CTRL+ALT+X`), Toggle overlay (`CTRL+ALT+T`),
   Force rescan (`CTRL+ALT+R`), Quit (`CTRL+ALT+Q`); edit them in the **Hotkeys** tab.
 - **Readable output** — auto-fit or manual font size, translucent background opacity slider, boxes widen/wrap so
@@ -30,7 +40,8 @@ appear. Text boxes are automatically sized/widened (or the font shrunk) so the E
   older Windows 10 builds work in a compatibility mode that briefly hides the overlay during each screen scan
   (boxes may blink slightly and the scan interval is 250 ms). Windows 8.1/7 are not supported (Windows OCR needs Win10).
 - Administrator approval and an internet connection **once** when clicking **Setup / Repair** (it installs the
-  Chinese OCR language through Windows Update, the VC++ runtime if missing, and the Python packages; ~2–3 GB disk)
+  OCR language packs for Chinese, Japanese, German and Russian through Windows Update, the VC++ runtime if missing,
+  the Python packages and the translation models; ~3–4 GB disk)
 - **Offline mode (default):** no API key, works offline after setup (Opus-MT zh→en via CTranslate2 on the CPU)
 - **Or DeepL mode (optional):** a DeepL API key and `provider = deepl` in `config.ini`
 - Your game in **borderless / windowed fullscreen**
@@ -61,13 +72,14 @@ The exes are unsigned, so SmartScreen may say "Windows protected your PC" → **
 
 ### What Setup / Repair installs (`install_lensTl.ps1`, self-elevates via UAC)
 
-1. **Chinese (Simplified) OCR language** (`Language.Basic~~~zh-CN` + `Language.OCR~~~zh-CN`) via Windows
-   `Add-WindowsCapability` — needs admin and internet (Windows Update).
+1. **OCR languages** via Windows `Add-WindowsCapability` — Chinese (`zh-CN`), Japanese (`ja-JP`), German (`de-DE`)
+   and Russian (`ru-RU`): `Language.Basic~~~<tag>` + `Language.OCR~~~<tag>` — needs admin and internet (Windows Update).
 2. **Microsoft Visual C++ 2015–2022 x64 runtime** if missing (required by the Python wheels) — downloads
    `vc_redist.x64.exe` and installs silently. (LensTL's own exes link the MSVC runtime statically.)
 3. **Python 3 + offline helper**: uses an existing Python, or installs Python 3.12 (winget, fallback python.org
    installer); creates `helper\.venv`, installs `helper\requirements.txt` (`ctranslate2`, `transformers`,
-   `sentencepiece`, `torch`), and runs `helper\setup_model.py` only if the model/tokenizer is missing.
+   `sentencepiece`, `torch`), and runs `helper\setup_model.py` for any missing language model/tokenizer
+   (`helper\model`, `model-ja`, `model-de`, `model-ru` + matching `tokenizer*` folders).
 4. Creates `config.ini` from `config.example.ini` if missing.
 
 Progress is written to `install_log.txt` next to the exes. To only see what is missing without installing anything:
@@ -167,7 +179,7 @@ not recognised by OCR, dropped, or failed to translate.
 
 ```
 ScreenCapture (GDI BitBlt)  ->  change detection  ->  OcrReader (Windows.Media.Ocr)
-      ->  ChineseParts (keep only Chinese parts)   ->  GroupLines (merge lines into paragraphs)
+      ->  SourceParts (keep only game text)     ->  GroupLines (merge lines into paragraphs)
       ->  Translator (memory + HTTP cache)         ->  Overlay (click-through layered window,
                                                         translucent box + English text)
 
@@ -186,7 +198,8 @@ Translator  ->  LensTL_memory_*.tsv (saved translations, instant)
 | `src/config.*` | Reads `config.ini`, parses hotkeys |
 | `src/capture.*` | Screenshot of the monitor/region |
 | `src/ocr.*` | Windows OCR wrapper, splits lines at large gaps |
-| `src/chinese_filter.h` | Keeps only the Chinese parts of OCR lines (drops English-only lines / look-alikes) |
+| `src/language_filter.h` | Keeps only the game-language parts of OCR lines |
+| `src/language.h` | Supported game languages (Chinese, Japanese, German, Russian) |
 | `src/grouping.*` | Merges stacked lines into one paragraph before translating |
 | `src/translator.*` | HTTP client (local helper or DeepL) with batching and cache |
 | `src/memory_store.h` | Loads/saves persistent translation memory (`LensTL_memory_*.tsv`) |
@@ -207,11 +220,16 @@ Key design points:
   translucent and the game keeps all mouse/keyboard input.
 - Translation boxes are measured before drawing: the font shrinks to fit the original box, otherwise the box widens
   (and wraps if needed) and is clamped on-screen — English text is never clipped.
-- OCR lines are filtered down to their Chinese parts (`src/chinese_filter.h`): English-only lines and
-  icon/line look-alikes are never sent to the translator or covered by the overlay; short English names inside a
-  Chinese sentence (up to 12 letters, e.g. `打开 Steam 客户端`) are kept.
-- Translations are remembered across runs in `LensTL_memory_offline.tsv` (or
-  `LensTL_memory_deepl_<target>.tsv`) next to `LensTL.exe` — up to 50,000 entries, UTF-8 `source<TAB>translation`
+- OCR lines are filtered down to the game language (`src/language_filter.h`, `src/language.h`):
+  - Chinese/Japanese: English-only lines and icon/line look-alikes are dropped; short English names inside a
+    sentence (up to 12 letters, e.g. `打开 Steam 客户端`) are kept. Japanese keeps kanji + kana; Russian keeps words
+    that are mostly Cyrillic (mixing Latin look-alikes is tolerated).
+  - German shares letters with English, so lines can't be filtered before translating; instead, blocks whose
+    translation is unchanged from the source (`SameText`) are not covered by the overlay.
+  - German/Russian lines merged from stacked OCR lines are joined with spaces (trailing `-` is de-hyphenated).
+- Translations are remembered across runs next to `LensTL.exe` — `LensTL_memory_offline.tsv` for Chinese, and
+  `LensTL_memory_offline_JA.tsv` / `_DE.tsv` / `_RU.tsv` for the other languages (DeepL:
+  `LensTL_memory_deepl_<target>[_<lang>].tsv`). Up to 50,000 entries per file, UTF-8 `source<TAB>translation`
   lines. Previously seen text is translated instantly from memory, even before/without the helper. Delete the file
   to clear the saved translations.
 - A box is removed the moment the pixels under it change, before OCR/translation finish.
@@ -234,8 +252,12 @@ Key design points:
 - **OCR quality:** Windows OCR works best on clean, horizontal text. Small or stylised fonts may be missed or
   misread (e.g. 开 → 分), and coloured backgrounds can reduce accuracy. If OCR misreads an English-only label as a
   single non-look-alike Chinese character, the filter can let it through (e.g. "Start Game" → 戊 → "E.").
-- **Translation memory:** `LensTL_memory_*.tsv` grows up to 50,000 entries and is then cleared automatically;
+- **Translation memory:** each `LensTL_memory_*.tsv` grows up to 50,000 entries and is then cleared automatically;
   delete the file next to `LensTL.exe` to reset saved translations. Empty translations are not saved.
+- **German filtering:** because German and English share the Latin alphabet, English text on screen is still sent
+  to the German→English model; it is only hidden if the model returns it unchanged (same letters/numbers ignoring
+  case and punctuation). Slightly altered English output could still be shown. `min_cjk_chars` is not used for
+  German/Russian (lines need at least 2 letters).
 - **Vertical Chinese text** and text over busy animated backgrounds will be unreliable.
 - **Exclusive fullscreen** games will not show the overlay. Use borderless/windowed fullscreen.
 - **Older Windows 10 builds (before 2004):** no `WDA_EXCLUDEFROMCAPTURE`, so the overlay is hidden briefly during

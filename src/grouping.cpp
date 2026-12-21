@@ -9,7 +9,7 @@ struct Acc {
 };
 }  // namespace
 
-std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines) {
+std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines, bool spaced) {
     std::sort(lines.begin(), lines.end(), [](const OcrLine& a, const OcrLine& b) {
         if (a.rect.top != b.rect.top) return a.rect.top < b.rect.top;
         return a.rect.left < b.rect.left;
@@ -40,7 +40,12 @@ std::vector<TextBlock> GroupLines(std::vector<OcrLine> lines) {
 
         if (target) {
             UnionRect(&target->block.rect, &target->block.rect, &ln.rect);
-            target->block.source += ln.text;
+            std::wstring& src = target->block.source;
+            if (spaced && !src.empty()) {
+                if (src.back() == L'-') src.pop_back();  // word split across two lines
+                else src += L' ';
+            }
+            src += ln.text;
             target->lastHeight = h;
         } else {
             Acc a;

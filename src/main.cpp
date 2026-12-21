@@ -57,6 +57,7 @@ struct LaunchArgs {
     int fontPx = -1;
     int bgOpacity = -1;
     int scanMs = -1;
+    std::wstring source;
     std::wstring hkToggle;
     std::wstring hkRefresh;
     std::wstring hkQuit;
@@ -87,6 +88,8 @@ LaunchArgs ParseLaunchArgs() {
             if (end != a.c_str() + targetPrefix.size() && v != 0) {
                 out.target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(v));
             }
+        } else if (a.rfind(L"--source=", 0) == 0) {
+            out.source = a.substr(9);
         } else if (a.rfind(L"--hk-toggle=", 0) == 0) {
             out.hkToggle = a.substr(12);
         } else if (a.rfind(L"--hk-refresh=", 0) == 0) {
@@ -115,6 +118,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     const std::wstring configPath = Config::DefaultPath();
     Config cfg = Config::Load(configPath);
     const LaunchArgs args = ParseLaunchArgs();
+    if (!args.source.empty()) cfg.UseLanguage(ParseLang(args.source));
     if (args.autoFont >= 0) cfg.autoFontSize = args.autoFont != 0;
     if (args.fontPx > 0) cfg.fontPx = std::clamp(args.fontPx, 6, 96);
     if (args.bgOpacity >= 0) cfg.bgOpacityPct = std::clamp(args.bgOpacity, 0, 100);
@@ -150,7 +154,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     OcrReader ocr;
     std::wstring err;
-    if (!ocr.Init(cfg.ocrLanguage, err)) {
+    if (!ocr.Init(cfg.ocrLanguage, cfg.lang, err)) {
         Fail(err);
         return 1;
     }

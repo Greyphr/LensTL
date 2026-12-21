@@ -13,6 +13,7 @@
 #include "capture.h"
 #include "frame_utils.h"
 #include "grouping.h"
+#include "language_filter.h"
 
 namespace {
 
@@ -159,7 +160,16 @@ void Pipeline::WaitFor(int ms) {
 
 void Pipeline::Publish(const std::vector<TextBlock>& blocks) {
     if (!enabled_) return;
-    overlay_.SetBlocks(blocks, origin_);
+    if (cfg_.lang != Lang::De) {
+        overlay_.SetBlocks(blocks, origin_);
+        return;
+    }
+    // English left unchanged by the German translator is not covered.
+    std::vector<TextBlock> shown;
+    for (const auto& b : blocks) {
+        if (!SameText(b.source, b.translated)) shown.push_back(b);
+    }
+    overlay_.SetBlocks(shown, origin_);
 }
 
 void Pipeline::Run() {
@@ -293,9 +303,12 @@ void Pipeline::Run() {
             DebugLog(log);
         }
         lines.erase(std::remove_if(lines.begin(), lines.end(),
-                                   [&](const OcrLine& l) { return CountCjk(l.text) < cfg_.minCjkChars; }),
+                                   [&](const OcrLine& l) {
+                                       const int need = UsesSpaces(cfg_.lang) ? 2 : cfg_.minCjkChars;
+                                       return CountSource(l.text, cfg_.lang) < need;
+                                   }),
                     lines.end());
-        std::vector<TextBlock> blocks = GroupLines(std::move(lines));
+        std::vector<TextBlock> blocks = GroupLines(std::move(lines), UsesSpaces(cfg_.lang));
         if (!blocks.empty()) {
             std::wstring log = L"Blocks (" + std::to_wstring(blocks.size()) + L"):";
             for (const auto& b : blocks) log += L" [" + b.source + L" " + RectText(b.rect) + L"]";

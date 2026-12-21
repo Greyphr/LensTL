@@ -37,10 +37,25 @@ constexpr int kIdHkStop = 4031;
 constexpr int kIdHkToggle = 4032;
 constexpr int kIdHkRefresh = 4033;
 constexpr int kIdHkQuit = 4034;
-constexpr int kIdTabs = 4040;
+constexpr int kIdTabMain = 4041;
+constexpr int kIdTabHotkeys = 4042;
+constexpr int kIdLangCombo = 4050;
 
 constexpr UINT kHotkeyStartId = 0x4C01;
 constexpr UINT kHotkeyStopId = 0x4C02;
+
+// Dark theme colors.
+constexpr COLORREF kColBg = RGB(30, 31, 34);
+constexpr COLORREF kColAlt = RGB(43, 45, 49);
+constexpr COLORREF kColText = RGB(230, 230, 230);
+constexpr COLORREF kColMuted = RGB(160, 163, 170);
+constexpr COLORREF kColDisabled = RGB(115, 118, 124);
+constexpr COLORREF kColBorder = RGB(70, 72, 78);
+constexpr COLORREF kColBtn = RGB(47, 50, 56);
+constexpr COLORREF kColBtnPressed = RGB(62, 66, 74);
+constexpr COLORREF kColAccent = RGB(79, 140, 255);
+HBRUSH g_bgBrush = nullptr;
+HBRUSH g_altBrush = nullptr;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
@@ -68,7 +83,25 @@ HWND g_sliderOpacity = nullptr;
 HWND g_lblFont = nullptr;
 HWND g_lblOpacity = nullptr;
 HWND g_hint = nullptr;
-HWND g_tabs = nullptr;
+HWND g_langCombo = nullptr;
+
+struct Language {
+    const wchar_t* code;
+    const wchar_t* name;
+    const wchar_t* ocrDirs[2];  // folder names under Windows\\OCR
+    const wchar_t* modelSuffix;
+};
+const Language kLanguages[] = {
+    {L"zh", L"Chinese", {L"zh-cn", L"zh-hans-cn"}, L""},
+    {L"ja", L"Japanese", {L"ja", L"ja-jp"}, L"-ja"},
+    {L"de", L"German", {L"de-de", L"de"}, L"-de"},
+    {L"ru", L"Russian", {L"ru", L"ru-ru"}, L"-ru"},
+};
+int g_lang = 0;
+HWND g_tabMain = nullptr;
+HWND g_tabHotkeys = nullptr;
+WNDPROC g_comboOldProc = nullptr;
+WNDPROC g_langComboOldProc = nullptr;
 HWND g_hkEdits[5] = {};
 WNDPROC g_hkOldProc[5] = {};
 HWND g_hkNote = nullptr;
@@ -174,7 +207,7 @@ struct DepStatus {
             s += item;
         };
         if (!appFiles) add(L"LensTL program files");
-        if (!ocr) add(L"Chinese OCR language");
+        if (!ocr) add((std::wstring(kLanguages[g_lang].name) + L" OCR language").c_str());
         if (!vcRuntime) add(L"VC++ runtime");
         if (!helperEnv) add(L"helper (Python/model)");
         return s;
@@ -193,7 +226,8 @@ DepStatus CheckDependencies() {
     wchar_t windir[MAX_PATH] = {};
     GetWindowsDirectoryW(windir, MAX_PATH);
     const std::wstring ocrRoot = std::wstring(windir) + L"\\OCR\\";
-    d.ocr = DirExists(ocrRoot + L"zh-cn") || DirExists(ocrRoot + L"zh-hans-cn");
+    const Language& lang = kLanguages[g_lang];
+    d.ocr = DirExists(ocrRoot + lang.ocrDirs[0]) || DirExists(ocrRoot + lang.ocrDirs[1]);
 
     wchar_t sysdir[MAX_PATH] = {};
     GetSystemDirectoryW(sysdir, MAX_PATH);
@@ -211,7 +245,8 @@ DepStatus CheckDependencies() {
             }
         }
     }
-    d.helperEnv = pkgs && DirExists(Join(helper, L"model")) && DirExists(Join(helper, L"tokenizer"));
+    d.helperEnv = pkgs && DirExists(Join(helper, std::wstring(L"model") + lang.modelSuffix)) &&
+                  DirExists(Join(helper, std::wstring(L"tokenizer") + lang.modelSuffix));
     return d;
 }
 
@@ -303,6 +338,7 @@ void RefreshTargetList() {
         }
     }
     SendMessageW(g_combo, CB_SETCURSEL, select, 0);
+    InvalidateRect(g_combo, nullptr, TRUE);
 }
 
 // Selected application window (null = full screen). stale=true when the chosen window was closed.
@@ -421,6 +457,13 @@ void LoadSettings() {
     g_fontPx = std::clamp<int>(GetPrivateProfileIntW(L"display", L"font_px", 20, ini.c_str()), 10, 48);
     g_bgOpacity = std::clamp<int>(GetPrivateProfileIntW(L"display", L"bg_opacity", 75, ini.c_str()), 0, 100);
 
+    wchar_t code[8] = {};
+    GetPrivateProfileStringW(L"display", L"language", L"zh", code, 8, ini.c_str());
+    g_lang = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (_wcsicmp(code, kLanguages[i].code) == 0) g_lang = i;
+    }
+
     auto loadHk = [&](const wchar_t* key, const wchar_t* def) -> std::wstring {
         wchar_t buf[128] = {};
         GetPrivateProfileStringW(L"hotkeys", key, def, buf, 128, ini.c_str());
@@ -439,6 +482,7 @@ void SaveSettings() {
     WritePrivateProfileStringW(L"display", L"auto_font", g_autoFont ? L"1" : L"0", ini.c_str());
     WritePrivateProfileStringW(L"display", L"font_px", std::to_wstring(g_fontPx).c_str(), ini.c_str());
     WritePrivateProfileStringW(L"display", L"bg_opacity", std::to_wstring(g_bgOpacity).c_str(), ini.c_str());
+    WritePrivateProfileStringW(L"display", L"language", kLanguages[g_lang].code, ini.c_str());
     WritePrivateProfileStringW(L"hotkeys", L"start", g_hkStart.c_str(), ini.c_str());
     WritePrivateProfileStringW(L"hotkeys", L"stop", g_hkStop.c_str(), ini.c_str());
     WritePrivateProfileStringW(L"hotkeys", L"toggle", g_hkToggle.c_str(), ini.c_str());
@@ -561,14 +605,15 @@ bool ApplyHotkeysFromUi() {
 }
 
 void SwitchTab() {
-    if (!g_tabs) return;
-    const bool hot = TabCtrl_GetCurSel(g_tabs) == 1;
+    const bool hot = g_currentTab == 1;
     for (HWND c : g_mainPage) {
         if (c) ShowWindow(c, hot ? SW_HIDE : SW_SHOW);
     }
     for (HWND c : g_hotkeyPage) {
         if (c) ShowWindow(c, hot ? SW_SHOW : SW_HIDE);
     }
+    if (g_tabMain) InvalidateRect(g_tabMain, nullptr, TRUE);
+    if (g_tabHotkeys) InvalidateRect(g_tabHotkeys, nullptr, TRUE);
 }
 
 void RefreshUi() {
@@ -580,9 +625,14 @@ void RefreshUi() {
     if (g_btnSetup) EnableWindow(g_btnSetup, stopped);
     if (g_combo) EnableWindow(g_combo, stopped);
     if (g_btnRefresh) EnableWindow(g_btnRefresh, stopped);
+    if (g_langCombo) EnableWindow(g_langCombo, stopped);
     if (g_chkAuto) EnableWindow(g_chkAuto, stopped);
     if (g_sliderFont) EnableWindow(g_sliderFont, stopped && !g_autoFont);
     if (g_sliderOpacity) EnableWindow(g_sliderOpacity, stopped);
+    for (HWND c : {g_btnStart, g_btnStop, g_btnSetup, g_btnRefresh, g_chkAuto, g_combo, g_langCombo,
+                   g_sliderFont, g_sliderOpacity}) {
+        if (c) InvalidateRect(c, nullptr, TRUE);
+    }
 }
 
 // Launches the elevated dependency installer (install_lensTl.ps1) next to the launcher.
@@ -673,6 +723,7 @@ void DoLaunchLensTL() {
     cmd += L" --font-px=" + std::to_wstring(g_fontPx);
     cmd += L" --bg-opacity=" + std::to_wstring(g_bgOpacity);
     cmd += L" --scan-ms=80";
+    cmd += L" --source=" + std::wstring(kLanguages[g_lang].code);
     cmd += L" --hk-toggle=" + g_hkToggle;
     cmd += L" --hk-refresh=" + g_hkRefresh;
     cmd += L" --hk-quit=" + g_hkQuit;
@@ -860,10 +911,214 @@ HWND MakeControl(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD sty
     return c;
 }
 
+void FillRoundRect(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int radius) {
+    HBRUSH br = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, 1, border);
+    HGDIOBJ ob = SelectObject(dc, br);
+    HGDIOBJ op = SelectObject(dc, pen);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+// Owner-drawn buttons, checkbox, tab buttons and combo list items (dark theme).
+void DrawOwnerControl(const DRAWITEMSTRUCT* dis) {
+    if (!dis) return;
+    HDC dc = dis->hDC;
+    RECT rc = dis->rcItem;
+    const UINT id = dis->CtlID;
+
+    if (dis->CtlType == ODT_COMBOBOX) {
+        const bool sel = (dis->itemState & ODS_SELECTED) != 0;
+        HBRUSH bg = CreateSolidBrush(sel ? RGB(56, 62, 78) : kColAlt);
+        FillRect(dc, &rc, bg);
+        DeleteObject(bg);
+        wchar_t buf[512] = {};
+        if (dis->itemID == static_cast<UINT>(-1)) GetWindowTextW(dis->hwndItem, buf, 512);
+        else SendMessageW(dis->hwndItem, CB_GETLBTEXT, dis->itemID, reinterpret_cast<LPARAM>(buf));
+        HFONT font = reinterpret_cast<HFONT>(SendMessageW(dis->hwndItem, WM_GETFONT, 0, 0));
+        HGDIOBJ old = font ? SelectObject(dc, font) : nullptr;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, (dis->itemState & ODS_DISABLED) ? kColDisabled : kColText);
+        RECT tr = rc;
+        tr.left += 8;
+        tr.right -= 4;
+        DrawTextW(dc, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (old) SelectObject(dc, old);
+        return;
+    }
+    if (dis->CtlType != ODT_BUTTON) return;
+
+    const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+    const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    SetBkMode(dc, TRANSPARENT);
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(dis->hwndItem, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
+
+    if (id == kIdTabMain || id == kIdTabHotkeys) {
+        const bool active = (id == kIdTabMain) ? (g_currentTab == 0) : (g_currentTab == 1);
+        HBRUSH bg = CreateSolidBrush(active ? kColAlt : kColBg);
+        FillRect(dc, &rc, bg);
+        DeleteObject(bg);
+        SetTextColor(dc, active ? kColText : kColMuted);
+        DrawTextW(dc, (id == kIdTabMain) ? L"Main" : L"Hotkeys", -1, &rc,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (active) {
+            RECT bar{rc.left + 8, rc.bottom - 3, rc.right - 8, rc.bottom};
+            HBRUSH ab = CreateSolidBrush(kColAccent);
+            FillRect(dc, &bar, ab);
+            DeleteObject(ab);
+        }
+        if (oldFont) SelectObject(dc, oldFont);
+        return;
+    }
+
+    if (id == kIdAutoFont) {
+        FillRect(dc, &rc, g_bgBrush);
+        const int box = 14;
+        const int top = rc.top + (rc.bottom - rc.top - box) / 2;
+        RECT b{rc.left + 1, top, rc.left + 1 + box, top + box};
+        FillRoundRect(dc, b, disabled ? RGB(40, 42, 46) : (g_autoFont ? kColAccent : kColAlt),
+                      disabled ? kColBorder : (g_autoFont ? kColAccent : RGB(100, 103, 110)), 6);
+        if (g_autoFont) {
+            HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+            HGDIOBJ op = SelectObject(dc, pen);
+            const int cx = (b.left + b.right) / 2;
+            const int cy = (b.top + b.bottom) / 2;
+            MoveToEx(dc, cx - 3, cy, nullptr);
+            LineTo(dc, cx - 1, cy + 2);
+            LineTo(dc, cx + 3, cy - 2);
+            SelectObject(dc, op);
+            DeleteObject(pen);
+        }
+        RECT tr = rc;
+        tr.left = b.right + 7;
+        SetTextColor(dc, disabled ? kColDisabled : kColText);
+        DrawTextW(dc, L"Auto-fit font to the text box", -1, &tr,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (oldFont) SelectObject(dc, oldFont);
+        return;
+    }
+
+    // Push buttons: Refresh, Start, Stop, Setup / Repair.
+    const COLORREF bg = disabled ? RGB(38, 40, 44) : (pressed ? kColBtnPressed : kColBtn);
+    COLORREF border = disabled ? RGB(52, 54, 59) : kColBorder;
+    if (!disabled && (id == kCmdStart || (dis->itemState & ODS_DEFAULT))) border = kColAccent;
+    FillRoundRect(dc, rc, bg, border, 8);
+    wchar_t text[128] = {};
+    GetWindowTextW(dis->hwndItem, text, 128);
+    SetTextColor(dc, disabled ? kColDisabled : kColText);
+    DrawTextW(dc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (oldFont) SelectObject(dc, oldFont);
+}
+
+// Dark combo box: custom-paints the closed field/arrow; the dropdown list items use DrawOwnerControl.
+LRESULT CALLBACK DarkComboProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) {
+    WNDPROC old = (h == g_combo) ? g_comboOldProc : (h == g_langCombo ? g_langComboOldProc : nullptr);
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc{};
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, g_altBrush);
+        const bool enabled = IsWindowEnabled(h) != FALSE;
+        const bool focused = GetFocus() == h;
+        HPEN pen = CreatePen(PS_SOLID, 1, focused ? kColAccent : kColBorder);
+        HGDIOBJ op = SelectObject(dc, pen);
+        HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, rc.left, rc.top, rc.right, rc.bottom);
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+        DeleteObject(pen);
+
+        wchar_t buf[512] = {};
+        GetWindowTextW(h, buf, 512);
+        HFONT font = reinterpret_cast<HFONT>(SendMessageW(h, WM_GETFONT, 0, 0));
+        HGDIOBJ old = font ? SelectObject(dc, font) : nullptr;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, enabled ? kColText : kColDisabled);
+        RECT tr = rc;
+        tr.left += 8;
+        tr.right -= 24;
+        DrawTextW(dc, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+        const int ax = rc.right - 14;
+        const int ay = (rc.top + rc.bottom) / 2;
+        HPEN apen = CreatePen(PS_SOLID, 1, enabled ? kColText : kColDisabled);
+        SelectObject(dc, apen);
+        MoveToEx(dc, ax - 4, ay - 2, nullptr);
+        LineTo(dc, ax, ay + 2);
+        LineTo(dc, ax + 4, ay - 2);
+        if (old) SelectObject(dc, old);
+        DeleteObject(apen);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
+        if (old) CallWindowProcW(old, h, msg, wParam, lParam);
+        InvalidateRect(h, nullptr, TRUE);
+        return 0;
+    }
+    if (old) return CallWindowProcW(old, h, msg, wParam, lParam);
+    return DefWindowProcW(h, msg, wParam, lParam);
+}
+
+// Dark trackbar: draws the track, filled portion and round thumb itself.
+LRESULT HandleTrackbarCustomDraw(const NMCUSTOMDRAW* cd) {
+    if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (cd->dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+    if (cd->dwItemSpec == TBCD_CHANNEL) {
+        HWND tb = cd->hdr.hwndFrom;
+        HDC dc = cd->hdc;
+        RECT rc{};
+        GetClientRect(tb, &rc);
+        FillRect(dc, &rc, g_bgBrush);
+        const int minp = static_cast<int>(SendMessageW(tb, TBM_GETRANGEMIN, 0, 0));
+        const int maxp = static_cast<int>(SendMessageW(tb, TBM_GETRANGEMAX, 0, 0));
+        const int pos = static_cast<int>(SendMessageW(tb, TBM_GETPOS, 0, 0));
+        const bool enabled = IsWindowEnabled(tb) != FALSE;
+        const int x0 = rc.left + 8;
+        const int x1 = rc.right - 8;
+        const int cy = (rc.top + rc.bottom) / 2;
+        const double t = maxp > minp ? static_cast<double>(pos - minp) / (maxp - minp) : 0.0;
+        const int tx = x0 + static_cast<int>(t * (x1 - x0));
+
+        HPEN penBg = CreatePen(PS_SOLID, 4, enabled ? RGB(70, 72, 78) : RGB(52, 54, 58));
+        HGDIOBJ op = SelectObject(dc, penBg);
+        MoveToEx(dc, x0, cy, nullptr);
+        LineTo(dc, x1, cy);
+        HPEN penFill = CreatePen(PS_SOLID, 4, enabled ? kColAccent : RGB(80, 84, 92));
+        SelectObject(dc, penFill);
+        MoveToEx(dc, x0, cy, nullptr);
+        LineTo(dc, tx, cy);
+
+        HBRUSH br = CreateSolidBrush(enabled ? kColAccent : RGB(90, 94, 102));
+        HPEN penThumb = CreatePen(PS_SOLID, 2, enabled ? RGB(230, 235, 255) : RGB(120, 124, 132));
+        HGDIOBJ ob = SelectObject(dc, br);
+        SelectObject(dc, penThumb);
+        Ellipse(dc, tx - 7, cy - 7, tx + 7, cy + 7);
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+        DeleteObject(penBg);
+        DeleteObject(penFill);
+        DeleteObject(penThumb);
+        DeleteObject(br);
+        return CDRF_SKIPDEFAULT;
+    }
+    return CDRF_SKIPDEFAULT;
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             g_hwnd = hwnd;
+            // Dark title bar (20 = Win10 2004+, 19 = older builds).
+            BOOL darkTitle = TRUE;
+            DwmSetWindowAttribute(hwnd, 20, &darkTitle, sizeof(darkTitle));
+            DwmSetWindowAttribute(hwnd, 19, &darkTitle, sizeof(darkTitle));
             LoadSettings();
 
             g_fontTitle = CreateFontW(-18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -879,16 +1134,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_title = MakeControl(hwnd, L"STATIC", L"LensTL Launcher", SS_LEFT, 0, 20, 14, 400, 28, 0, g_fontTitle);
             g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 44, 400, 44, 0, g_fontNormal);
 
-            g_tabs = MakeControl(hwnd, L"SysTabControl32", nullptr, WS_TABSTOP, 0, 16, 78, 408, 238, kIdTabs,
-                                 g_fontNormal);
-            if (g_tabs) {
-                TCITEMW ti{};
-                ti.mask = TCIF_TEXT;
-                ti.pszText = const_cast<LPWSTR>(L"Main");
-                TabCtrl_InsertItem(g_tabs, 0, &ti);
-                ti.pszText = const_cast<LPWSTR>(L"Hotkeys");
-                TabCtrl_InsertItem(g_tabs, 1, &ti);
-            }
+            g_tabMain = MakeControl(hwnd, L"BUTTON", L"Main", BS_OWNERDRAW | WS_TABSTOP, 0, 16, 78, 96, 28,
+                                    kIdTabMain, g_fontNormal);
+            g_tabHotkeys = MakeControl(hwnd, L"BUTTON", L"Hotkeys", BS_OWNERDRAW | WS_TABSTOP, 0, 114, 78, 96, 28,
+                                       kIdTabHotkeys, g_fontNormal);
 
             auto addMain = [&](HWND c) {
                 g_mainPage.push_back(c);
@@ -902,13 +1151,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             // ---- Main tab ----
             addMain(MakeControl(hwnd, L"STATIC", L"Show translations over:", SS_LEFT, 0, 28, 108, 300, 16, 0,
                                 g_fontSmall));
-            g_combo = addMain(MakeControl(hwnd, L"COMBOBOX", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0,
-                                          28, 126, 310, 240, kIdTargetCombo, g_fontSmall));
-            g_btnRefresh = addMain(MakeControl(hwnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 0, 344, 125,
+            g_combo = addMain(MakeControl(hwnd, L"COMBOBOX", nullptr,
+                                          CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL |
+                                              WS_TABSTOP,
+                                          0, 28, 126, 310, 240, kIdTargetCombo, g_fontSmall));
+            if (g_combo) {
+                g_comboOldProc = reinterpret_cast<WNDPROC>(
+                    SetWindowLongPtrW(g_combo, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&DarkComboProc)));
+                SendMessageW(g_combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), 24);
+                SendMessageW(g_combo, CB_SETITEMHEIGHT, 0, 22);
+            }
+            g_btnRefresh = addMain(MakeControl(hwnd, L"BUTTON", L"Refresh", BS_OWNERDRAW | WS_TABSTOP, 0, 344, 125,
                                                68, 26, kIdRefresh, g_fontSmall));
 
             g_chkAuto = addMain(MakeControl(hwnd, L"BUTTON", L"Auto-fit font to the text box",
-                                            BS_AUTOCHECKBOX | WS_TABSTOP, 0, 28, 156, 300, 18, kIdAutoFont,
+                                            BS_OWNERDRAW | WS_TABSTOP, 0, 28, 156, 300, 18, kIdAutoFont,
                                             g_fontSmall));
             addMain(MakeControl(hwnd, L"STATIC", L"Font size:", SS_LEFT, 0, 28, 180, 68, 16, 0, g_fontSmall));
             g_sliderFont = addMain(MakeControl(hwnd, L"msctls_trackbar32", nullptr,
@@ -923,12 +1180,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_lblOpacity = addMain(MakeControl(hwnd, L"STATIC", L"75%", SS_LEFT, 0, 336, 206, 70, 16, 0,
                                                g_fontSmall));
 
-            g_btnStart = addMain(MakeControl(hwnd, L"BUTTON", L"Start", BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 28, 240,
+            addMain(MakeControl(hwnd, L"STATIC", L"Language:", SS_LEFT, 0, 28, 236, 110, 16, 0, g_fontSmall));
+            g_langCombo = addMain(MakeControl(hwnd, L"COMBOBOX", nullptr,
+                                              CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL |
+                                                  WS_TABSTOP,
+                                              0, 146, 232, 184, 160, kIdLangCombo, g_fontSmall));
+            if (g_langCombo) {
+                g_langComboOldProc = reinterpret_cast<WNDPROC>(
+                    SetWindowLongPtrW(g_langCombo, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&DarkComboProc)));
+                SendMessageW(g_langCombo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), 24);
+                SendMessageW(g_langCombo, CB_SETITEMHEIGHT, 0, 22);
+                for (const auto& l : kLanguages) {
+                    SendMessageW(g_langCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(l.name));
+                }
+                SendMessageW(g_langCombo, CB_SETCURSEL, g_lang, 0);
+            }
+
+            g_btnStart = addMain(MakeControl(hwnd, L"BUTTON", L"Start", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 272,
                                              120, 32, kCmdStart, g_fontNormal));
-            g_btnStop = addMain(MakeControl(hwnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, 0, 156, 240, 120,
+            g_btnStop = addMain(MakeControl(hwnd, L"BUTTON", L"Stop", BS_OWNERDRAW | WS_TABSTOP, 0, 156, 272, 120,
                                             32, kCmdStop, g_fontNormal));
-            g_btnSetup = addMain(MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_PUSHBUTTON | WS_TABSTOP, 0, 284,
-                                             240, 128, 32, kCmdSetup, g_fontNormal));
+            g_btnSetup = addMain(MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_OWNERDRAW | WS_TABSTOP, 0, 284,
+                                             272, 128, 32, kCmdSetup, g_fontNormal));
 
             // ---- Hotkeys tab ----
             struct HkRow {
@@ -973,9 +1246,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             g_currentTab = 0;
 
-            if (g_chkAuto) {
-                SendMessageW(g_chkAuto, BM_SETCHECK, g_autoFont ? BST_CHECKED : BST_UNCHECKED, 0);
-            }
             if (g_sliderFont) {
                 SendMessageW(g_sliderFont, TBM_SETRANGE, TRUE, MAKELPARAM(10, 48));
                 SendMessageW(g_sliderFont, TBM_SETPAGESIZE, 0, 4);
@@ -1000,24 +1270,82 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             RegisterLauncherHotkeys();
             return 0;
         }
-        case WM_CTLCOLORSTATIC: {
-            // Draw static labels directly on the window background (no grey boxes).
+        case WM_ERASEBKGND: {
             HDC dc = reinterpret_cast<HDC>(wParam);
-            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(dc, &rc, g_bgBrush ? g_bgBrush : static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC: {
+            // Labels on the dark window background.
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, kColBg);
+            SetTextColor(dc, kColText);
+            return reinterpret_cast<LRESULT>(g_bgBrush);
+        }
+        case WM_CTLCOLORBTN: {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, kColBg);
+            SetTextColor(dc, kColText);
+            return reinterpret_cast<LRESULT>(g_bgBrush);
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, kColAlt);
+            SetTextColor(dc, kColText);
+            return reinterpret_cast<LRESULT>(g_altBrush);
+        }
+        case WM_DRAWITEM: {
+            auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            if (dis) DrawOwnerControl(dis);
+            return TRUE;
+        }
+        case WM_MEASUREITEM: {
+            auto* mis = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+            if (mis && (mis->CtlID == kIdTargetCombo || mis->CtlID == kIdLangCombo)) {
+                mis->itemHeight = 22;
+                return TRUE;
+            }
+            return FALSE;
         }
         case WM_COMMAND: {
             const int id = LOWORD(wParam);
+            if (id == kIdTabMain || id == kIdTabHotkeys) {
+                if (HIWORD(wParam) == BN_CLICKED) {
+                    const int sel = (id == kIdTabHotkeys) ? 1 : 0;
+                    if (sel != g_currentTab) {
+                        if (g_currentTab == 1) ApplyHotkeysFromUi();
+                        g_currentTab = sel;
+                        SwitchTab();
+                        SetFocus(sel == 0 ? g_tabMain : g_tabHotkeys);
+                    }
+                }
+                return 0;
+            }
             if (id == kIdRefresh) {
                 if (HIWORD(wParam) == BN_CLICKED && g_state == State::Stopped) RefreshTargetList();
                 return 0;
             }
+            if (id == kIdLangCombo) {
+                if (HIWORD(wParam) == CBN_SELCHANGE && g_state == State::Stopped) {
+                    g_lang = std::clamp<int>(static_cast<int>(SendMessageW(g_langCombo, CB_GETCURSEL, 0, 0)), 0, 3);
+                    SaveSettings();
+                    std::wstring reason;
+                    SetStatus(SetupReady(&reason) ? L"Stopped. Click Start to launch LensTL." : reason);
+                    RefreshUi();
+                    InvalidateRect(g_langCombo, nullptr, TRUE);
+                }
+                return 0;
+            }
             if (id == kIdAutoFont) {
                 if (HIWORD(wParam) == BN_CLICKED) {
-                    g_autoFont = g_chkAuto && SendMessageW(g_chkAuto, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    g_autoFont = !g_autoFont;
                     UpdateSettingLabels();
                     SaveSettings();
                     RefreshUi();
+                    if (g_chkAuto) InvalidateRect(g_chkAuto, nullptr, TRUE);
                 }
                 return 0;
             }
@@ -1058,13 +1386,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_NOTIFY: {
             auto* nm = reinterpret_cast<NMHDR*>(lParam);
-            if (nm && nm->idFrom == kIdTabs && nm->code == TCN_SELCHANGE) {
-                const int sel = TabCtrl_GetCurSel(g_tabs);
-                if (sel == g_currentTab) return 0;
-                if (g_currentTab == 1) ApplyHotkeysFromUi();
-                g_currentTab = sel;
-                SwitchTab();
-                if (g_currentTab == 0) SetFocus(g_tabs);
+            if (nm && nm->code == NM_CUSTOMDRAW &&
+                (nm->hwndFrom == g_sliderFont || nm->hwndFrom == g_sliderOpacity)) {
+                return HandleTrackbarCustomDraw(reinterpret_cast<NMCUSTOMDRAW*>(lParam));
             }
             return 0;
         }
@@ -1096,12 +1420,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CLOSE:
             // Hide to the tray instead of quitting; the app keeps running in the background.
             // Move focus off a hotkey edit first so its value is applied and Start/Stop hotkeys re-register.
-            if (g_currentTab == 1 && g_tabs) SetFocus(g_tabs);
+            if (g_currentTab == 1 && g_tabHotkeys) SetFocus(g_tabHotkeys);
             ShowWindow(hwnd, SW_HIDE);
             return 0;
         case WM_DESTROY:
             UnregisterLauncherHotkeys();
             SaveSettings();
+            if (g_bgBrush) {
+                DeleteObject(g_bgBrush);
+                g_bgBrush = nullptr;
+            }
+            if (g_altBrush) {
+                DeleteObject(g_altBrush);
+                g_altBrush = nullptr;
+            }
             if (g_setupProc) {
                 CloseHandle(g_setupProc);
                 g_setupProc = nullptr;
@@ -1119,6 +1451,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 }  // namespace
 
+// Dark mode for the common controls (undocumented uxtheme SetPreferredAppMode; Win10 1903+ / Win11).
+void EnableDarkTheme() {
+    HMODULE uxtheme = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!uxtheme) return;
+    using SetPreferredAppModeFn = int(__stdcall*)(int);
+    auto setMode = reinterpret_cast<SetPreferredAppModeFn>(GetProcAddress(uxtheme, MAKEINTRESOURCEA(135)));
+    if (setMode) setMode(2);  // 2 = ForceDark
+    using FlushMenuThemesFn = void(__stdcall*)();
+    auto flush = reinterpret_cast<FlushMenuThemesFn>(GetProcAddress(uxtheme, MAKEINTRESOURCEA(136)));
+    if (flush) flush();
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // Single instance: if the launcher is already running (maybe hidden in the tray), show it instead.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LensTL_Launcher_SingleInstance");
@@ -1131,6 +1475,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     g_inst = inst;
+    EnableDarkTheme();
+    g_bgBrush = CreateSolidBrush(kColBg);
+    g_altBrush = CreateSolidBrush(kColAlt);
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_TAB_CLASSES};
     InitCommonControlsEx(&icc);
 
@@ -1144,7 +1491,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
                                                LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.hbrBackground = g_bgBrush;
     wc.lpszClassName = kClassName;
     if (!RegisterClassExW(&wc)) {
         if (mutex) CloseHandle(mutex);
