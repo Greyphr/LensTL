@@ -1,5 +1,4 @@
-// LensTL Launcher - small control window + system tray icon that starts and stops
-// the offline translation helper and LensTL.exe, so the app is easy to run in the background.
+// LensTL launcher: tray icon + control window for the helper and app.
 
 #include <windows.h>
 #include <commctrl.h>
@@ -63,7 +62,7 @@ constexpr UINT kTrayIconId = 1;
 constexpr UINT_PTR kTimerStart = 1;
 constexpr UINT_PTR kTimerPoll = 2;
 
-// Give the Python helper a few seconds to load the model before starting LensTL.
+// Wait for the helper to load its model.
 constexpr UINT kHelperStartDelayMs = 5000;
 constexpr UINT kPollIntervalMs = 500;
 
@@ -117,8 +116,7 @@ bool g_autoFont = true;
 int g_fontPx = 20;
 int g_bgOpacity = 75;
 
-// Hotkey settings (text form, e.g. "CTRL+ALT+S"). Start/Stop belong to the launcher; the others are
-// passed to LensTL.exe when it is launched.
+// Start/Stop are launcher hotkeys; the rest are passed to LensTL.exe.
 std::wstring g_hkStart = L"CTRL+ALT+S";
 std::wstring g_hkStop = L"CTRL+ALT+X";
 std::wstring g_hkToggle = L"CTRL+ALT+T";
@@ -167,7 +165,7 @@ bool HelperPython(std::wstring& out) {
     return FileExists(out);
 }
 
-// Checks the `home = ...` line of helper\.venv\pyvenv.cfg points to an existing Python install.
+// Verify the venv's Python install still exists.
 bool VenvBaseValid(const std::wstring& venvDir) {
     std::wifstream f((venvDir + L"\\pyvenv.cfg").c_str());
     if (!f) return false;
@@ -372,7 +370,7 @@ HANDLE MakeKillOnCloseJob() {
     return job;
 }
 
-// Stops a process together with any children it spawned (Job Object kills the whole tree).
+// Job Object kills the process tree.
 void StopProcess(HANDLE& proc, HANDLE& job) {
     if (job) {
         TerminateJobObject(job, 1);
@@ -520,7 +518,7 @@ std::wstring KeyNameFromVk(UINT vk) {
     return L"";
 }
 
-// Hotkey edit boxes capture key combinations instead of accepting typed text.
+// Hotkey edits capture key combinations.
 LRESULT CALLBACK HotkeyEditProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) {
     int idx = -1;
     for (int i = 0; i < 5; ++i) {
@@ -576,7 +574,7 @@ bool RegisterLauncherHotkeys() {
     return ok;
 }
 
-// Reads the hotkey edit boxes, validates them, saves to launcher.ini and re-registers Start/Stop.
+// Save hotkeys to launcher.ini and re-register Start/Stop.
 bool ApplyHotkeysFromUi() {
     if (!g_hkEdits[0]) return true;
     std::wstring v[5];
@@ -646,7 +644,7 @@ void RefreshUi() {
     }
 }
 
-// Launches the elevated dependency installer (install_lensTl.ps1) next to the launcher.
+// Launch the elevated dependency installer.
 bool RunInstaller() {
     const std::wstring dir = ExeDir();
     const std::wstring script = Join(dir, L"install_lensTl.ps1");
@@ -917,7 +915,7 @@ void ShowMainWindow(HWND hwnd) {
 
 HWND MakeControl(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, DWORD exStyle, int x, int y,
                  int w, int h, int id, HFONT font) {
-    HWND c = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent,
+    HWND c = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, x, y, w, h, parent,
                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_inst, nullptr);
     if (c && font) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     return c;
@@ -1028,7 +1026,7 @@ void DrawOwnerControl(const DRAWITEMSTRUCT* dis) {
     if (oldFont) SelectObject(dc, oldFont);
 }
 
-// Dark combo box: custom-paints the closed field/arrow; the dropdown list items use DrawOwnerControl.
+// Dark combo box; dropdown items use DrawOwnerControl.
 LRESULT CALLBACK DarkComboProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) {
     WNDPROC old = (h == g_combo) ? g_comboOldProc : (h == g_langCombo ? g_langComboOldProc : nullptr);
     if (msg == WM_ERASEBKGND) return 1;
@@ -1080,7 +1078,7 @@ LRESULT CALLBACK DarkComboProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(h, msg, wParam, lParam);
 }
 
-// Dark trackbar: draws the track, filled portion and round thumb itself.
+// Dark trackbar.
 LRESULT HandleTrackbarCustomDraw(const NMCUSTOMDRAW* cd) {
     if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
     if (cd->dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
@@ -1146,11 +1144,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                       DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
             g_title = MakeControl(hwnd, L"STATIC", L"LensTL Launcher", SS_LEFT, 0, 20, 14, 400, 28, 0, g_fontTitle);
-            g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 44, 400, 44, 0, g_fontNormal);
+            g_status = MakeControl(hwnd, L"STATIC", L"", SS_LEFT, 0, 20, 44, 400, 38, 0, g_fontNormal);
 
-            g_tabMain = MakeControl(hwnd, L"BUTTON", L"Main", BS_OWNERDRAW | WS_TABSTOP, 0, 16, 78, 96, 28,
+            g_tabMain = MakeControl(hwnd, L"BUTTON", L"Main", BS_OWNERDRAW | WS_TABSTOP, 0, 16, 84, 96, 26,
                                     kIdTabMain, g_fontNormal);
-            g_tabHotkeys = MakeControl(hwnd, L"BUTTON", L"Hotkeys", BS_OWNERDRAW | WS_TABSTOP, 0, 114, 78, 96, 28,
+            g_tabHotkeys = MakeControl(hwnd, L"BUTTON", L"Hotkeys", BS_OWNERDRAW | WS_TABSTOP, 0, 114, 84, 96, 26,
                                        kIdTabHotkeys, g_fontNormal);
 
             auto addMain = [&](HWND c) {
@@ -1163,42 +1161,42 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             };
 
             // ---- Main tab ----
-            addMain(MakeControl(hwnd, L"STATIC", L"Show translations over:", SS_LEFT, 0, 28, 108, 300, 16, 0,
+            addMain(MakeControl(hwnd, L"STATIC", L"Show translations over:", SS_LEFT, 0, 28, 112, 300, 16, 0,
                                 g_fontSmall));
             g_combo = addMain(MakeControl(hwnd, L"COMBOBOX", nullptr,
                                           CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL |
                                               WS_TABSTOP,
-                                          0, 28, 126, 310, 240, kIdTargetCombo, g_fontSmall));
+                                          0, 28, 130, 310, 240, kIdTargetCombo, g_fontSmall));
             if (g_combo) {
                 g_comboOldProc = reinterpret_cast<WNDPROC>(
                     SetWindowLongPtrW(g_combo, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&DarkComboProc)));
                 SendMessageW(g_combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), 24);
                 SendMessageW(g_combo, CB_SETITEMHEIGHT, 0, 22);
             }
-            g_btnRefresh = addMain(MakeControl(hwnd, L"BUTTON", L"Refresh", BS_OWNERDRAW | WS_TABSTOP, 0, 344, 125,
+            g_btnRefresh = addMain(MakeControl(hwnd, L"BUTTON", L"Refresh", BS_OWNERDRAW | WS_TABSTOP, 0, 344, 129,
                                                68, 26, kIdRefresh, g_fontSmall));
 
             g_chkAuto = addMain(MakeControl(hwnd, L"BUTTON", L"Auto-fit font to the text box",
-                                            BS_OWNERDRAW | WS_TABSTOP, 0, 28, 156, 300, 18, kIdAutoFont,
+                                            BS_OWNERDRAW | WS_TABSTOP, 0, 28, 160, 300, 18, kIdAutoFont,
                                             g_fontSmall));
-            addMain(MakeControl(hwnd, L"STATIC", L"Font size:", SS_LEFT, 0, 28, 180, 68, 16, 0, g_fontSmall));
+            addMain(MakeControl(hwnd, L"STATIC", L"Font size:", SS_LEFT, 0, 28, 184, 68, 16, 0, g_fontSmall));
             g_sliderFont = addMain(MakeControl(hwnd, L"msctls_trackbar32", nullptr,
-                                               TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, 98, 174, 232, 26,
+                                               TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, 98, 178, 232, 26,
                                                kIdFontSlider, g_fontSmall));
-            g_lblFont = addMain(MakeControl(hwnd, L"STATIC", L"Auto", SS_LEFT, 0, 336, 180, 70, 16, 0, g_fontSmall));
-            addMain(MakeControl(hwnd, L"STATIC", L"Background opacity:", SS_LEFT, 0, 28, 206, 118, 16, 0,
+            g_lblFont = addMain(MakeControl(hwnd, L"STATIC", L"Auto", SS_LEFT, 0, 336, 184, 70, 16, 0, g_fontSmall));
+            addMain(MakeControl(hwnd, L"STATIC", L"Background opacity:", SS_LEFT, 0, 28, 210, 118, 16, 0,
                                 g_fontSmall));
             g_sliderOpacity = addMain(MakeControl(hwnd, L"msctls_trackbar32", nullptr,
-                                                  TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, 146, 200, 184, 26,
+                                                  TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, 146, 204, 184, 26,
                                                   kIdOpacitySlider, g_fontSmall));
-            g_lblOpacity = addMain(MakeControl(hwnd, L"STATIC", L"75%", SS_LEFT, 0, 336, 206, 70, 16, 0,
+            g_lblOpacity = addMain(MakeControl(hwnd, L"STATIC", L"75%", SS_LEFT, 0, 336, 210, 70, 16, 0,
                                                g_fontSmall));
 
-            addMain(MakeControl(hwnd, L"STATIC", L"Language:", SS_LEFT, 0, 28, 236, 110, 16, 0, g_fontSmall));
+            addMain(MakeControl(hwnd, L"STATIC", L"Language:", SS_LEFT, 0, 28, 240, 110, 16, 0, g_fontSmall));
             g_langCombo = addMain(MakeControl(hwnd, L"COMBOBOX", nullptr,
                                               CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL |
                                                   WS_TABSTOP,
-                                              0, 146, 232, 184, 160, kIdLangCombo, g_fontSmall));
+                                              0, 146, 236, 184, 160, kIdLangCombo, g_fontSmall));
             if (g_langCombo) {
                 g_langComboOldProc = reinterpret_cast<WNDPROC>(
                     SetWindowLongPtrW(g_langCombo, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&DarkComboProc)));
@@ -1210,14 +1208,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 SendMessageW(g_langCombo, CB_SETCURSEL, g_lang, 0);
             }
 
-            g_btnStart = addMain(MakeControl(hwnd, L"BUTTON", L"Start", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 272,
+            g_btnStart = addMain(MakeControl(hwnd, L"BUTTON", L"Start", BS_OWNERDRAW | WS_TABSTOP, 0, 28, 276,
                                              120, 32, kCmdStart, g_fontNormal));
-            g_btnStop = addMain(MakeControl(hwnd, L"BUTTON", L"Stop", BS_OWNERDRAW | WS_TABSTOP, 0, 156, 272, 120,
+            g_btnStop = addMain(MakeControl(hwnd, L"BUTTON", L"Stop", BS_OWNERDRAW | WS_TABSTOP, 0, 156, 276, 120,
                                             32, kCmdStop, g_fontNormal));
             g_btnSetup = addMain(MakeControl(hwnd, L"BUTTON", L"Setup / Repair", BS_OWNERDRAW | WS_TABSTOP, 0, 284,
-                                             272, 128, 32, kCmdSetup, g_fontNormal));
+                                             276, 128, 32, kCmdSetup, g_fontNormal));
             g_chkSubs = addMain(MakeControl(hwnd, L"BUTTON", L"Auto subtitles from audio (speech to English)",
-                                            BS_OWNERDRAW | WS_TABSTOP, 0, 28, 316, 384, 18, kIdSubs, g_fontSmall));
+                                            BS_OWNERDRAW | WS_TABSTOP, 0, 28, 320, 384, 18, kIdSubs, g_fontSmall));
 
             // ---- Hotkeys tab ----
             struct HkRow {
@@ -1232,7 +1230,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 {L"Force rescan:", kIdHkRefresh, g_hkRefresh.c_str()},
                 {L"Quit LensTL:", kIdHkQuit, g_hkQuit.c_str()},
             };
-            int rowY = 108;
+            int rowY = 112;
             for (int i = 0; i < 5; ++i) {
                 addHot(MakeControl(hwnd, L"STATIC", rows[i].label, SS_LEFT, 0, 28, rowY + 3, 160, 18, 0,
                                    g_fontSmall));
@@ -1249,13 +1247,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 hwnd, L"STATIC",
                 L"Click a box and press the keys you want (e.g. CTRL+ALT+S).\r\n"
                 L"Start / Stop work from anywhere; Toggle, Rescan and Quit apply when LensTL starts.",
-                SS_LEFT, 0, 28, 252, 384, 52, 0, g_fontSmall));
+                SS_LEFT, 0, 28, 258, 384, 52, 0, g_fontSmall));
 
             g_hint = MakeControl(hwnd, L"STATIC",
                                  L"LensTL follows the selected app window: the overlay only appears while that app is "
                                  L"in front and moves with it. Choose Full screen to cover the whole monitor. "
                                  L"Close this window to keep LensTL running in the system tray.",
-                                 SS_LEFT, 0, 20, 348, 400, 66, 0, g_fontSmall);
+                                 SS_LEFT, 0, 20, 352, 400, 66, 0, g_fontSmall);
 
             for (HWND c : g_hotkeyPage) {
                 if (c) ShowWindow(c, SW_HIDE);
@@ -1473,7 +1471,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 }  // namespace
 
-// Dark mode for the common controls (undocumented uxtheme SetPreferredAppMode; Win10 1903+ / Win11).
+// Undocumented uxtheme call; Win10 1903+ / Win11.
 void EnableDarkTheme() {
     HMODULE uxtheme = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!uxtheme) return;
@@ -1520,9 +1518,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // Fixed-size window (client 440 x 424).
-    RECT rc{0, 0, 440, 424};
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    // Fixed-size window (client 440 x 428).
+    RECT rc{0, 0, 440, 428};
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     const int w = rc.right - rc.left;
     const int h = rc.bottom - rc.top;
