@@ -21,6 +21,16 @@ CHUNK_SEC = float(os.environ.get("LENSTL_SUB_CHUNK_SEC", "3.5"))
 LANGS = {"zh", "ja", "de", "ru"}
 
 
+def dedupe(text):
+    """Whisper sometimes repeats the same clause twice in one chunk."""
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    if len(parts) >= 2 and len(parts) % 2 == 0:
+        half = len(parts) // 2
+        if [p.lower() for p in parts[:half]] == [p.lower() for p in parts[half:]]:
+            return ", ".join(parts[:half])
+    return text
+
+
 class SubtitleService:
     def __init__(self):
         self._lock = threading.Lock()
@@ -122,6 +132,7 @@ class SubtitleService:
                         without_timestamps=True,
                     )
                     text = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
+                    text = dedupe(text)
                     if text and text != last_text:
                         last_text = text
                         with self._lock:

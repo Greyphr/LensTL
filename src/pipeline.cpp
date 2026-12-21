@@ -226,9 +226,19 @@ void Pipeline::Run() {
         lastSubPoll = now;
         int seq = 0, age = -1;
         std::wstring text, err;
-        if (!translator_.FetchSubtitle(seq, text, age, err)) return;
+        if (!translator_.FetchSubtitle(seq, text, age, err)) {
+            DebugLog(L"Subtitle fetch failed: " + err);
+            return;
+        }
         const bool ocrActive = (now - lastOcrChange) < std::chrono::milliseconds(2500);
         const bool targetOk = !targetHwnd_ || targetActive;
+        static int lastSubStateSeq = -1;
+        if (seq != lastSubStateSeq) {
+            lastSubStateSeq = seq;
+            DebugLog(L"Subtitle state seq=" + std::to_wstring(seq) + L" age=" + std::to_wstring(age) +
+                     L" ocrActive=" + (ocrActive ? L"1" : L"0") + L" targetOk=" + (targetOk ? L"1" : L"0") +
+                     L" text=" + text);
+        }
         std::wstring show;
         if (!text.empty() && age >= 0 && age < 6000 && !ocrActive && enabled_ && targetOk) show = text;
         if (show != shownSubtitle) {

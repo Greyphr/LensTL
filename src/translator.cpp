@@ -164,7 +164,9 @@ void Translator::StopSubtitles() {
 
 bool Translator::FetchSubtitle(int& seq, std::wstring& text, int& ageMs, std::wstring& err) {
     try {
-        HttpResponseMessage resp = client_.GetAsync(Uri(winrt::hstring(subtitleBase_ + L"/subtitles/latest"))).get();
+        // Cache-busting query parameter: WinRT HttpClient can otherwise cache GET responses.
+        const std::wstring url = subtitleBase_ + L"/subtitles/latest?t=" + std::to_wstring(GetTickCount64());
+        HttpResponseMessage resp = client_.GetAsync(Uri(winrt::hstring(url))).get();
         const int status = static_cast<int>(resp.StatusCode());
         if (status != 200) {
             err = L"HTTP " + std::to_wstring(status);
