@@ -7,16 +7,14 @@
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
 
+#include "chinese_filter.h"
+
 using namespace winrt::Windows::Graphics::Imaging;
 using namespace winrt::Windows::Storage::Streams;
 
 namespace {
 
 constexpr float SEGMENT_GAP_FACTOR = 1.5f;
-
-bool IsAsciiAlnum(wchar_t c) {
-    return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
-}
 
 }  // namespace
 
@@ -66,42 +64,30 @@ std::vector<::OcrLine> OcrReader::Read(const Frame& f) {
         auto result = engine_.RecognizeAsync(bitmap).get();
 
         for (auto const& line : result.Lines()) {
-            ::OcrLine cur;
-            bool has = false;
+            std::vector<::OcrLine> words;
             float prevRight = 0.f, prevH = 0.f;
-            wchar_t lastCh = 0;
+
+            // Keep only the Chinese parts of each stretch of text.
+            auto flush = [&] {
+                for (auto& part : ChineseParts(words)) out.push_back(std::move(part));
+                words.clear();
+            };
 
             for (auto const& word : line.Words()) {
                 const auto b = word.BoundingRect();
                 std::wstring t = word.Text().c_str();
                 if (t.empty()) continue;
 
-                const bool split = has && (b.X - prevRight) > SEGMENT_GAP_FACTOR * std::max(prevH, b.Height);
-                if (split) {
-                    out.push_back(cur);
-                    cur = ::OcrLine{};
-                    has = false;
-                    lastCh = 0;
-                }
+                if (!words.empty() && (b.X - prevRight) > SEGMENT_GAP_FACTOR * std::max(prevH, b.Height)) flush();
 
                 RECT wr{static_cast<LONG>(b.X), static_cast<LONG>(b.Y),
                         static_cast<LONG>(b.X + b.Width), static_cast<LONG>(b.Y + b.Height)};
-                if (!has) {
-                    cur.rect = wr;
-                    has = true;
-                } else {
-                    UnionRect(&cur.rect, &cur.rect, &wr);
-                }
+                words.push_back({t, wr});
 
-                // Chinese has no spaces between characters; only insert one between Latin/digit runs.
-                if (lastCh && IsAsciiAlnum(lastCh) && IsAsciiAlnum(t.front())) cur.text += L' ';
-                cur.text += t;
-
-                lastCh = t.back();
                 prevRight = b.X + b.Width;
                 prevH = b.Height;
             }
-            if (has) out.push_back(cur);
+            flush();
         }
     } catch (winrt::hresult_error const&) {
         out.clear();

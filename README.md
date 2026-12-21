@@ -180,6 +180,13 @@ Key design points:
   translucent and the game keeps all mouse/keyboard input.
 - Translation boxes are measured before drawing: the font shrinks to fit the original box, otherwise the box widens
   (and wraps if needed) and is clamped on-screen — English text is never clipped.
+- OCR lines are filtered down to their Chinese parts (`src/chinese_filter.h`): English-only lines and
+  icon/line look-alikes are never sent to the translator or covered by the overlay; short English names inside a
+  Chinese sentence (up to 12 letters, e.g. `打开 Steam 客户端`) are kept.
+- Translations are remembered across runs in `LensTL_memory_offline.tsv` (or
+  `LensTL_memory_deepl_<target>.tsv`) next to `LensTL.exe` — up to 50,000 entries, UTF-8 `source<TAB>translation`
+  lines. Previously seen text is translated instantly from memory, even before/without the helper. Delete the file
+  to clear the saved translations.
 - A box is removed the moment the pixels under it change, before OCR/translation finish.
 - The scan loop paces adaptively: it waits only for whatever is left of the scan interval after OCR/translation
   finish, so a slow frame doesn't add a fixed delay before the next scan.

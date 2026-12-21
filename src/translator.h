@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <unknwn.h>
 
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,4 +24,5 @@ private:
     std::wstring target_;
     bool local_;
     std::unordered_map<std::wstring, std::wstring> cache_;
+    std::filesystem::path memoryFile_;
 };

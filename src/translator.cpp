@@ -7,6 +7,8 @@
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Web.Http.Headers.h>
 
+#include "memory_store.h"
+
 using namespace winrt::Windows::Data::Json;
 using namespace winrt::Windows::Web::Http;
 using winrt::Windows::Foundation::Uri;
@@ -15,7 +17,7 @@ using winrt::Windows::Storage::Streams::UnicodeEncoding;
 namespace {
 
 constexpr size_t BATCH_SIZE = 50;
-constexpr size_t MAX_CACHE_ENTRIES = 5000;
+constexpr size_t MAX_CACHE_ENTRIES = 50000;
 
 std::wstring StatusMessage(int status) {
     switch (status) {
@@ -27,6 +29,14 @@ std::wstring StatusMessage(int status) {
     }
 }
 
+// Next to LensTL.exe. Offline and DeepL (per target language) are remembered separately.
+std::filesystem::path MemoryFile(bool local, const std::wstring& target) {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    const std::wstring name = local ? L"LensTL_memory_offline.tsv" : L"LensTL_memory_deepl_" + target + L".tsv";
+    return std::filesystem::path(exe).parent_path() / name;
+}
+
 }  // namespace
 
 Translator::Translator(const std::wstring& endpoint, const std::wstring& apiKey,
@@ -35,6 +45,15 @@ Translator::Translator(const std::wstring& endpoint, const std::wstring& apiKey,
     if (!apiKey.empty()) {
         client_.DefaultRequestHeaders().TryAppendWithoutValidation(
             L"Authorization", winrt::hstring(L"DeepL-Auth-Key " + apiKey));
+    }
+
+    memoryFile_ = MemoryFile(local_, target_);
+    for (const auto& [src, text] : LoadMemory(memoryFile_)) {
+        try {
+            cache_[std::wstring(winrt::to_hstring(src))] = std::wstring(winrt::to_hstring(text));
+        } catch (winrt::hresult_error const&) {
+            // Skip a damaged entry.
+        }
     }
 }
 
@@ -85,8 +104,16 @@ bool Translator::Translate(const std::vector<std::wstring>& in, std::vector<std:
             for (uint32_t k = 0; k < translations.Size(); ++k) {
                 std::wstring t = translations.GetObjectAt(k).GetNamedString(L"text").c_str();
                 out[pending[start + k]] = t;
-                if (cache_.size() >= MAX_CACHE_ENTRIES) cache_.clear();
-                cache_[in[pending[start + k]]] = t;
+                if (cache_.size() >= MAX_CACHE_ENTRIES) {
+                    cache_.clear();
+                    std::error_code ec;
+                    std::filesystem::remove(memoryFile_, ec);
+                }
+                if (t.empty()) continue;
+                const std::wstring& src = in[pending[start + k]];
+                const bool isNew = cache_.find(src) == cache_.end();
+                cache_[src] = t;
+                if (isNew) SaveMemory(memoryFile_, winrt::to_string(src), winrt::to_string(t));
             }
         } catch (winrt::hresult_error const& e) {
             err = local_ ? L"helper unreachable: " + std::wstring(e.message().c_str())

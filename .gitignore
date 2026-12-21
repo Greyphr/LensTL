@@ -13,3 +13,4 @@ __pycache__/
 *.user
 *.suo
 /dist/
+LensTL_memory_*.tsv
