@@ -1,19 +1,4 @@
-"""
-LensTL offline translation helper.
-
-Runs a small HTTP server on 127.0.0.1 that translates Chinese, Japanese, German or Russian -> English with a
-CTranslate2-converted Marian (Opus-MT) model. LensTL.exe sends it the same JSON that
-the DeepL API uses, so no API key or internet connection is needed.
-
-  POST /translate   {"text": ["你好", ...]}  ->  {"translations": [{"text": "Hello"}, ...]}
-  GET  /health      -> "ok"
-
-Environment variables (all optional):
-  LENSTL_PORT       default 8765
-  LENSTL_DEVICE     "cpu" (default, keeps the GPU free for the game) or "cuda"
-  LENSTL_THREADS    CPU threads used for translation, default min(8, cpu_count)
-  LENSTL_BEAM_SIZE  beam size, default 1 (fast greedy decoding; 2 = slightly better, slower)
-"""
+"""Offline translation helper: localhost HTTP with DeepL-shaped JSON."""
 import json
 import os
 import re
@@ -35,9 +20,7 @@ THREADS = int(os.environ.get("LENSTL_THREADS", str(min(8, os.cpu_count() or 4)))
 BEAM_SIZE = int(os.environ.get("LENSTL_BEAM_SIZE", "1"))
 COMPUTE_TYPE = "int8_float16" if DEVICE == "cuda" else "int8"
 
-# Marian models were trained on single sentences, so we translate sentence by sentence.
 SENTENCE_SPLIT = re.compile(r"(?<=[。！？!?…；;])")
-# German and Russian also end sentences with a period followed by a space.
 SPACED_SPLIT = re.compile(r"(?<=[!?…;])|(?<=\.)\s+")
 LANGUAGES = ("ZH", "JA", "DE", "RU")
 
@@ -144,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, ValueError, TypeError) as e:
             self._send(400, {"error": f"bad request: {e}"})
             return
-        except Exception as e:  # model/runtime problem
+        except Exception as e:
             self._send(500, {"error": str(e)})
             return
         self._send(200, {"translations": [{"detected_source_language": lang, "text": t} for t in result]})
@@ -155,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if os.path.isdir(os.path.join(HERE, "model")):
-        translate(["你好"])  # warm-up so the first real request is fast
+        translate(["你好"])  # warm up
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Ready: http://{HOST}:{PORT}/translate", flush=True)
     try:

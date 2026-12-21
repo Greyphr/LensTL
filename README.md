@@ -58,7 +58,7 @@ translator returns unchanged is not covered.
 ## Install on another PC (single installer, no Visual Studio/Python needed)
 
 Download the latest installer from the GitHub Releases page
-(https://github.com/Greyphr/LensTL/releases/latest) - current release: **`LensTL_Setup_1.1.4.exe`**
+(https://github.com/Greyphr/LensTL/releases/latest) - current release: **`LensTL_Setup_1.1.5.exe`**
 (local build output: `dist\LensTL_Setup_<version>.exe`; the installer is not committed to the repository).
 
 1. Run the setup exe — no admin needed to install. It installs per-user to `%LOCALAPPDATA%\Programs\LensTL`,
@@ -117,7 +117,7 @@ Outputs in `build\Release`: `LensTL.exe`, `LensTL_Launcher.exe`, `helper\` scrip
 Build the installer (NSIS; the script installs it via winget if missing):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File installer\make_installer.ps1 -Version 1.1.4
+powershell -ExecutionPolicy Bypass -File installer\make_installer.ps1 -Version 1.1.5
 ```
 
 This stages `build\Release` (exes, scripts, model + tokenizer, README; **not** `.venv`) and writes

@@ -7,10 +7,9 @@
 #include "frame_utils.h"
 #include "language.h"
 
-// Cuts an OCR line down to the game's language, so English is not sent to the translator or covered.
-// German uses the same letters as English, so it can't be separated here (see SameText).
+// Strip English from OCR lines; German can't be separated here (see SameText).
 
-// Longest run of English (in letters) that may stay inside a sentence, e.g. "打开 Steam 客户端".
+// Max English letters allowed inside a sentence.
 constexpr int MAX_EMBEDDED_LETTERS = 12;
 
 inline int CountLatin(const std::wstring& s) {
@@ -77,8 +76,7 @@ inline std::vector<OcrLine> SourceParts(const std::vector<OcrLine>& words, Lang 
     std::vector<OcrLine> pending;   // words after it that may or may not belong to it
     int pendingLetters = 0;
 
-    // German: keep the whole line. Russian OCR can mix look-alike Latin letters into a word,
-    // so a word counts as Russian only if it is mostly Cyrillic.
+    // Russian OCR mixes in Latin look-alikes; require a Cyrillic majority.
     auto isSource = [&](const std::wstring& t) {
         const int n = CountSource(t, lang);
         return n > 0 && (lang != Lang::Ru || n > CountLatin(t));

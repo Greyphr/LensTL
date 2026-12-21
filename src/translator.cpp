@@ -29,11 +29,11 @@ std::wstring StatusMessage(int status) {
     }
 }
 
-// Next to LensTL.exe. Offline and DeepL (per target language) are remembered separately.
+// Offline and DeepL (per target) use separate memory files next to the exe.
 std::filesystem::path MemoryFile(bool local, const std::wstring& source, const std::wstring& target) {
     wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    // Chinese keeps the old file names. Other languages get their own, as Japanese shares characters with Chinese.
+    // Chinese keeps the old names; ja shares characters so it needs its own.
     const std::wstring lang = (source == L"ZH" || source.empty()) ? L"" : L"_" + source;
     const std::wstring name = local ? L"LensTL_memory_offline" + lang + L".tsv"
                                     : L"LensTL_memory_deepl_" + target + lang + L".tsv";
@@ -164,7 +164,7 @@ void Translator::StopSubtitles() {
 
 bool Translator::FetchSubtitle(int& seq, std::wstring& text, int& ageMs, std::wstring& err) {
     try {
-        // Cache-busting query parameter: WinRT HttpClient can otherwise cache GET responses.
+        // WinRT caches GETs; bust the cache.
         const std::wstring url = subtitleBase_ + L"/subtitles/latest?t=" + std::to_wstring(GetTickCount64());
         HttpResponseMessage resp = client_.GetAsync(Uri(winrt::hstring(url))).get();
         const int status = static_cast<int>(resp.StatusCode());

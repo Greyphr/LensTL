@@ -113,7 +113,7 @@ LaunchArgs ParseLaunchArgs() {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
-    // Real pixel coordinates on high-DPI displays (must be first).
+    // Must be first: real pixels on high-DPI screens.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
@@ -147,7 +147,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    // Optional: follow one selected application window instead of the whole monitor.
     HWND targetWindow = args.target;
     if (targetWindow && !IsWindow(targetWindow)) {
         Fail(L"The selected application window is no longer open.\n\n"

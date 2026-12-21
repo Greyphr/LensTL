@@ -10,7 +10,7 @@ struct Hotkey {
     UINT vk = 0;
 };
 
-// Parses strings like "CTRL+ALT+T", "F8", "SHIFT+F9"; returns `fallback` if invalid.
+// Returns fallback if the hotkey string is invalid.
 Hotkey ParseHotkeyString(const std::wstring& text, const Hotkey& fallback);
 
 struct Config {
@@ -38,14 +38,13 @@ struct Config {
     int fontPx = 20;
     int bgOpacityPct = 75;
 
-    // [subtitles] auto-generate English subtitles from audio output (speech recognition).
     bool subtitles = false;
 
     Hotkey hkToggle{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'T'};
     Hotkey hkRefresh{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R'};
     Hotkey hkQuit{MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q'};
 
-    // Switches OCR and translation to a language. For Chinese, config.ini values are kept.
+    // Switch OCR/translation language; Chinese keeps config.ini values.
     void UseLanguage(Lang l);
     std::wstring Endpoint() const;
     static std::wstring DefaultPath();

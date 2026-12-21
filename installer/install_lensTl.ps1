@@ -1,15 +1,5 @@
-# LensTL dependency checker / installer.
-# Run from the folder containing LensTL.exe (Setup.bat does this for you).
-# It checks and installs everything LensTL needs on a fresh Windows PC:
-#   1. Chinese (Simplified) Windows OCR language capability  (needs admin + internet)
-#   2. Microsoft Visual C++ 2015-2022 x64 runtime            (needs admin + internet)
-#   3. Python + helper virtual environment + pip packages    (per-user, internet)
-#   4. Offline translation model + tokenizer                 (internet once)
-#
-# Usage:
-#   powershell -ExecutionPolicy Bypass -File install_lensTl.ps1             (check + install, self-elevates)
-#   powershell -ExecutionPolicy Bypass -File install_lensTl.ps1 -CheckOnly  (only report what is missing)
-#   powershell -ExecutionPolicy Bypass -File install_lensTl.ps1 -NoElevate  (do not try to elevate)
+# LensTL dependency checker / installer. Run from the exe folder (Setup.bat does this).
+# -CheckOnly reports what's missing; -NoElevate skips the admin prompt.
 
 param(
     [switch]$CheckOnly,

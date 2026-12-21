@@ -117,7 +117,6 @@ Pipeline::Pipeline(const Config& cfg, const RECT& monitor, Overlay& overlay, Ocr
     if (targetHwnd_ && GetWindowArea(targetHwnd_, cfg_, targetBase_, area_, origin_)) {
         return;  // follow the selected app window
     }
-    // Full-screen mode, or the target window is not available yet: start from the monitor.
     targetBase_ = monitor;
     ApplyRegion(cfg_, monitor, area_, origin_);
 }
@@ -182,9 +181,7 @@ void Pipeline::Run() {
         return;
     }
     if (targetHwnd_ && IsWindow(targetHwnd_)) overlay_.SetBounds(targetBase_);
-    // On Windows 10 builds before 2004 there is no WDA_EXCLUDEFROMCAPTURE: the overlay is hidden for
-    // the duration of each screen grab instead (DwmFlush so the hidden frame is composed first).
-    // Use a slightly slower poll there so the brief hide doesn't blink too often.
+    // Pre-2004 Windows 10 has no WDA_EXCLUDEFROMCAPTURE; hide the overlay for each grab instead.
     const bool legacyCapture = overlay_.LegacyHideCapture();
     const int scanMs = legacyCapture ? std::max(cfg_.scanIntervalMs, 250) : cfg_.scanIntervalMs;
     DebugLog(L"--- Run start target=" + std::to_wstring(reinterpret_cast<unsigned long long>(targetHwnd_)) +
@@ -198,8 +195,7 @@ void Pipeline::Run() {
     std::vector<uint8_t> lastGrid;
     bool targetActive = false;
 
-    // Auto subtitles: audio -> speech recognition -> English subtitle bar, shown only when no on-screen
-    // OCR translation is active (so a video with its own subtitles keeps using the OCR translation).
+    // Subtitles show only when no OCR translation is active.
     bool subStarted = false;
     std::wstring shownSubtitle;
     auto lastSubStart = std::chrono::steady_clock::time_point{};
@@ -248,8 +244,6 @@ void Pipeline::Run() {
         }
     };
 
-    // Adaptive scan pacing: wait only for whatever is left of scanIntervalMs after the previous
-    // iteration's work (OCR/translation), so slow frames don't add an extra fixed delay.
     auto nextScan = std::chrono::steady_clock::now();
     while (!stop_) {
         const auto now = std::chrono::steady_clock::now();

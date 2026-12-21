@@ -1,15 +1,4 @@
-"""
-Auto subtitle generator: listens to the PC's audio output (WASAPI loopback), transcribes speech with
-faster-whisper and translates it to English. Runs in a background thread inside the helper server.
-
-  POST /subtitles/start  {"lang": "zh"|"ja"|"de"|"ru"|"auto"}  -> start capturing
-  POST /subtitles/stop                                          -> stop
-  GET  /subtitles/latest -> {"seq", "text", "age_ms", "running", "error"}
-
-Environment variables (optional):
-  LENSTL_WHISPER_MODEL   faster-whisper model name/path, default "base"
-  LENSTL_SUB_CHUNK_SEC   audio seconds per transcription chunk, default 3.5
-"""
+"""Audio-loopback subtitles: Whisper transcription translated to English."""
 import os
 import threading
 import time
@@ -139,7 +128,7 @@ class SubtitleService:
                             self._seq += 1
                             self._text = text
                             self._updated = time.monotonic()
-        except Exception as e:  # missing packages, audio device problem, model download error ...
+        except Exception as e:
             with self._lock:
                 self._error = f"{type(e).__name__}: {e}"
 

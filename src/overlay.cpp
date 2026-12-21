@@ -43,10 +43,7 @@ bool Overlay::Create(HINSTANCE inst, const RECT& mon, const Config& cfg, HICON i
         SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
     }
 
-    // Windows 10 2004+ hides the overlay from captures with WDA_EXCLUDEFROMCAPTURE, so screen grabs
-    // see the original pixels underneath. Older Windows 10 builds don't support that flag; there
-    // the pipeline hides the overlay just for the duration of each grab instead (DwmFlush + BitBlt),
-    // then shows it again. LENSTL_LEGACY_CAPTURE=1 forces that fallback (also handy for testing).
+    // Older Windows 10 builds lack WDA_EXCLUDEFROMCAPTURE; LENSTL_LEGACY_CAPTURE=1 forces that path.
     wchar_t envBuf[8] = {};
     const bool forceLegacy = GetEnvironmentVariableW(L"LENSTL_LEGACY_CAPTURE", envBuf, 8) > 0 && envBuf[0] != L'0';
     if (forceLegacy) {
@@ -241,7 +238,6 @@ void Overlay::Paint(HWND hwnd) {
                            DEFAULT_PITCH | FF_DONTCARE, cfg_.fontName.c_str());
     };
 
-    // Natural single-line size of `text` at font size `px`.
     auto measureNatural = [&](const std::wstring& text, int px) -> SIZE {
         HFONT f = makeFont(px);
         HGDIOBJ old = SelectObject(mem, f);
@@ -251,7 +247,6 @@ void Overlay::Paint(HWND hwnd) {
         DeleteObject(f);
         return SIZE{c.right - c.left, c.bottom - c.top};
     };
-    // Height of `text` at font size `px` when wrapped to `wrapW` pixels.
     auto measureWrapped = [&](const std::wstring& text, int px, int wrapW) -> int {
         HFONT f = makeFont(px);
         HGDIOBJ old = SelectObject(mem, f);
@@ -273,8 +268,7 @@ void Overlay::Paint(HWND hwnd) {
         const int origW = std::max<int>(1, box.right - box.left);
         const int origH = std::max<int>(1, box.bottom - box.top);
 
-        // Choose a font size and box size so the WHOLE translation is visible (English text is
-        // usually wider than the original Chinese, so the box may need to grow or the font shrink).
+        // Whole translation must fit: widen the box or shrink the font as needed.
         int fontPx = cfg_.autoFontSize ? cfg_.minFontPx : std::clamp<int>(cfg_.fontPx, 6, 96);
         int finalW = origW;
         int textH = origH;
@@ -293,8 +287,7 @@ void Overlay::Paint(HWND hwnd) {
                 }
             }
             if (!found) {
-                // 2) Grow the box horizontally (up to ~1/3 of the overlay width). Use at most the
-                //    normal font size (fontPx) so tiny original labels don't get a huge box.
+                // 2) Widen the box, no larger than the normal font size.
                 const int limitW = std::min<int>(maxBoxW, std::max<int>(origW, W / 3));
                 const int expandMaxPx = std::clamp<int>(cfg_.fontPx, cfg_.minFontPx, cfg_.maxFontPx);
                 for (int px = expandMaxPx; px >= cfg_.minFontPx; --px) {
@@ -332,7 +325,7 @@ void Overlay::Paint(HWND hwnd) {
         finalW = std::min<int>(finalW, W);
         finalH = std::min<int>(finalH, H);
 
-        // Keep the box centered on the original OCR area, clamped inside the overlay.
+        // Center on the original OCR area, clamped inside the overlay.
         const int cx = box.left + origW / 2;
         const int cy = box.top + origH / 2;
         const int left = std::clamp<int>(cx - finalW / 2, 0, std::max<int>(0, W - finalW));
@@ -365,7 +358,7 @@ void Overlay::Paint(HWND hwnd) {
         DeleteObject(sf);
     }
 
-    // Auto-generated subtitle: bottom-center box, wrapped if needed.
+    // Subtitle box, bottom-center.
     if (!subtitle.empty()) {
         const int maxW = std::max<int>(120, W - 64);
         HFONT sf = makeFont(26);
